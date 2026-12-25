@@ -12,11 +12,12 @@ pub struct ghskills.Loaded {
 
 /// Loads the skills in directory `dir` for `t`: each directory with a `SKILL.md` is one, served
 /// as `skill://owner/repo/<path>`. The repositories aren't ours, so a skill that breaks the
-/// rules is left out rather than failing the others.
+/// rules is left out rather than failing the others. Only regular files are read: a symbolic
+/// link, which could lead out of `dir`, is never followed.
 pub fn ghskills.load_dir(t: ghskills.Target, dir: str) -> ghskills.Loaded needs { std.sys.Fs } fails { std.sys.IoError } {
     let files: Vec<mcp.AssetFile> = []
     for e in std.fs_ops.walk_dir(dir)? {
-        if e.is_dir { continue }
+        if e.is_dir || !(std.sys.Fs.lstat(e.path)?.kind is .File) { continue }
         let content = std.sys.Fs.read(e.path)?
         files.push(mcp.AssetFile { path: e.path[dir.len() + 1..e.path.len()].clone(), content })
     }

@@ -97,6 +97,8 @@ pub layer ghskills.Git.Cli(config: ghskills.GitConfig): ghskills.Git needs { std
         let _ = ghskills.git(config, t, work, ["checkout", "--quiet", "HEAD"])?
         let total: u64 = 0
         for f in files {
+            // git refuses such a path itself; this doesn't rely on it.
+            if !ghskills.safe_path(f) { fail ghskills.GitError.Failed { reason: "the repository holds an unsafe path" } }
             let from = "${work}/${f}"
             // Not every listed file is written: a name this file system can't hold, say.
             if !std.sys.Fs.exists(from)? { continue }
@@ -194,4 +196,14 @@ pub fn ghskills.tree_files(listed: str) -> Vec<str> {
         out.push(entry[tab + 1..entry.len()].clone())
     }
     out
+}
+
+/// Whether `path`, from a repository, stays where it's put: relative, and no segment that is
+/// empty, `.` or `..`.
+pub fn ghskills.safe_path(path: str) -> bool {
+    if path.is_empty() || path.contains("\0") { return false }
+    for seg in path.split("/") {
+        if seg.is_empty() || seg == "." || seg == ".." { return false }
+    }
+    true
 }

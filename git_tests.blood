@@ -94,3 +94,26 @@ test "git: a missing repository isn't an outage" {
     assert ghskills.git_failure(t, "warning: Could not find remote branch x to clone.\nfatal: Remote branch x not found in upstream origin\n") is .NotFound { .. }
     assert ghskills.git_failure(t, "sh: 1: git: not found\n") is .Failed { .. }
 }
+
+test "git: a path from a repository stays where it's put" {
+    assert ghskills.safe_path("skills/one/SKILL.md")
+    assert !ghskills.safe_path("skills/../../etc/passwd")
+    assert !ghskills.safe_path("skills/./x")
+    assert !ghskills.safe_path("/etc/passwd")
+    assert !ghskills.safe_path("skills//x")
+    assert !ghskills.safe_path("")
+}
+
+test "git: only regular files are loaded, never what a link points to" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path()
+        sh(root, "mkdir -p skills/one && printf -- '---\\nname: one\\ndescription: One\\n---\\n' > skills/one/SKILL.md && echo secret > outside && ln -s ../../outside skills/one/link")?
+        let loaded = ghskills.load_dir(ghskills.Target { owner: "a", repo: "b" }, "${root}/skills")?
+        assert loaded.skills.len() == 1
+        let names: Vec<str> = []
+        for f in loaded.skills[0].files { names.push(f.path.clone()) }
+        assert std.text.join(names, " ") == "SKILL.md"
+    }
+}
