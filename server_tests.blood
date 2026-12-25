@@ -10,12 +10,10 @@ priv layer FakeGitHub(dir: str): ghskills.Git needs { std.sys.Fs } {
         if has(dir, "down") { fail ghskills.GitError.Failed { reason: "down" } }
         ghskills.Resolved { commit: text(dir, "commit"), kind: if t.ref.starts_with("v") { .Tag } else { .Branch } }
     }
-    fn export(t: ghskills.Target, _work: str, out: str) -> str fails { ghskills.GitError, std.sys.IoError } {
-        let commit = text(dir, "commit")
+    fn export(t: ghskills.Target, commit: str, out: str) fails { ghskills.GitError, std.sys.IoError } {
         std.sys.Fs.write("${dir}/clones", std.bytes.of_str("${text(dir, "clones")}+"))?
         std.sys.Fs.make_dir_all("${out}/skills/hello")?
         std.sys.Fs.write("${out}/skills/hello/SKILL.md", std.bytes.of_str("---\nname: hello\ndescription: ${t.show()} at ${commit}\n---\n"))?
-        commit
     }
 }
 

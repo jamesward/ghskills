@@ -17,8 +17,8 @@ For example, `http://localhost:8080/jamesward/skills` serves `skill://jamesward/
 
 ## Caching and refresh
 
-- The first request for a repository makes a shallow, sparse clone (trees, then only the files under `skills/`). The files are kept on disk, without the clone, and the parsed skills in memory. A restart serves from the disk.
-- A branch, the default one included, is checked every `REFRESH_SECONDS` while it's in use (a request in the last hour), and cloned again only when its commit moved. One not used for longer is checked when it's next asked for. A tag is never checked again.
+- The first request for a repository fetches its `skills/` directory over git's smart HTTP protocol ([blood-githttp](https://github.com/jamesward/blood-githttp)): the commit, its root tree, then the trees and files under `skills/` and nothing else. The files are kept on disk and the parsed skills in memory. A restart serves from the disk.
+- A branch, the default one included, is checked every `REFRESH_SECONDS` while it's in use (a request in the last hour), and fetched again only when its commit moved. One not used for longer is checked when it's next asked for. A tag is never checked again.
 - When GitHub can't be reached, the skills already here are served. When a repository, branch or `skills/` directory is gone, so are its skills.
 - The least recently used repositories are dropped past the memory and disk limits.
 
@@ -30,11 +30,9 @@ For example, `http://localhost:8080/jamesward/skills` serves `skill://jamesward/
 | `422` | `skills/` holds more than 32 MiB or 5000 files |
 | `429` | The client had more than `CLIENT_FETCH_BUDGET` uncached repositories fetched in 10 minutes |
 | `502` | GitHub can't be read, and nothing is cached |
-| `503` | Too many requests are waiting for clones |
+| `503` | Too many requests are waiting for fetches |
 
 ## Running
-
-It needs the `git` command.
 
 ```bash
 blood run ghskills.main                    # http://localhost:8080/

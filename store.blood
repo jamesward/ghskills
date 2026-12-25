@@ -333,7 +333,8 @@ priv fn ghskills.fetch(config: ghskills.StoreConfig, state: std.sync.Shared<std.
     let made = "${work}/new"
     try {
         std.sys.Fs.make_dir_all(made)?
-        let commit = ghskills.Git.export(t, "${work}/clone", made)?
+        let commit = at.commit.clone()
+        ghskills.Git.export(t, commit, made)?
         let loaded = ghskills.load_dir(t, "${made}/skills")?
         for why in loaded.skipped {
             std.Log.log(.Info, "ghskills.store", "A skill can't be served", [.Str("request_id", ghskills.or_dash(who.request_id)), .Str("target", t.show()), .Str("reason", why)])

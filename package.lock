@@ -1,6 +1,28 @@
 Lock {
   deps: [
     LockedDep {
+      name: "githttp"
+      url: "https://github.com/jamesward/blood-githttp"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "957577454df02f1532bf563418a502d0c4778230"
+      hash: "blake3:163a32447b9c4c95e282d2f7a59e80744ee305fbec4e7e5fc8863238979934a7"
+      deps: ["http", "http.tls", "tls"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    }
+    LockedDep {
+      name: "githttp.testing"
+      url: "https://github.com/jamesward/blood-githttp"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "957577454df02f1532bf563418a502d0c4778230"
+      hash: "blake3:b6b91be7de573bdd8ea786128a6a0dc9c95bdf879c5b4bdbcca8f262242b8e01"
+      path: "testing"
+      deps: ["http"]
+      test_only: true
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    }
+    LockedDep {
       name: "html"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

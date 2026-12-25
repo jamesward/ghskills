@@ -10,7 +10,7 @@ pub fn ghskills.server() -> mcp.Server {
 }
 
 /// The HTTP settings: any `Host` (it's a public server behind a router), and a pattern for
-/// every repository's path. Workers wait for clones, up to `StoreConfig.max_waiting` of them.
+/// every repository's path. Workers wait for fetches, up to `StoreConfig.max_waiting` of them.
 pub fn ghskills.http_config() -> mcp.HttpConfig {
     mcp.HttpConfig { path: ghskills.REPO_PATH, more_paths: [ghskills.REF_PATH], workers: 16, reactors: 4, allowed_hosts: ["*"] }
 }
@@ -47,10 +47,10 @@ pub fn main() -> u8 {
         }
         provide { ghskills.JsonLog(level) } {
             try {
-                let git = ghskills.git_version(ghskills.GitConfig {})?
                 provide {
                     std.tasks.Tasks = std.tasks.PoolTasks,
-                    ghskills.Git.Cli(ghskills.GitConfig {}),
+                    githttp.Transport.Live(githttp.HttpConfig {}),
+                    ghskills.Git.Http(ghskills.GitConfig {}),
                     ghskills.Store.Cached(store),
                     mcp.Sessions.Memory,
                     mcp.Tools.None,
@@ -66,7 +66,7 @@ pub fn main() -> u8 {
                     let listener = std.sys.Net.listen(std.sys.SocketAddr.unspecified(port.to_u16()), std.sys.ListenOptions { backlog: 1_024 })?
                     defer std.sys.Net.close_quiet(move listener)
                     let s = ghskills.Store.stats()
-                    std.Log.log(.Info, "ghskills", "ghskills starting", [.Uint("port", port), .Str("version", ghskills.VERSION), .Str("git", git), .Str("cache_dir", store.dir), .Uint("refresh_ms", store.refresh_ms), .Uint("repositories_on_disk", s.on_disk)])
+                    std.Log.log(.Info, "ghskills", "ghskills starting", [.Uint("port", port), .Str("version", ghskills.VERSION), .Str("cache_dir", store.dir), .Uint("refresh_ms", store.refresh_ms), .Uint("repositories_on_disk", s.on_disk)])
                     scope {
                         let refreshing = fork { ghskills.refresher(TICK_MS) }
                         mcp.serve_http_with(ghskills.server(), ghskills.http_config(), .None, listener)
@@ -76,8 +76,6 @@ pub fn main() -> u8 {
                 0
             } catch {
                 std.sys.IoError { kind, path } => ghskills.not_started("${std.text.show(kind)} ${path}"),
-                ghskills.GitError.Failed { reason } => ghskills.not_started(reason),
-                ghskills.GitError.NotFound { .. } | ghskills.GitError.NoSkills { .. } | ghskills.GitError.TooLarge { .. } => ghskills.not_started("git failed"),
             }
         }
     }

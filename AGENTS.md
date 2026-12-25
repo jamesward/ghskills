@@ -17,7 +17,7 @@ blood pkg fetch && blood check && blood lint && blood test && blood build ghskil
 ```
 
 - `PORT=18080 CACHE_DIR=/tmp/ghskills-dev bin/ghskills` serves it. It reads GitHub.
-- Tests need `git` but no network or Docker. `git_tests.blood` clones repositories it makes on disk; `server_tests.blood` runs the store and the whole server over loopback with a stand-in for GitHub.
+- Tests need `git` but no network or Docker: `git_tests.blood` serves repositories it makes on disk over loopback with `git upload-pack` (`githttp.testing`, a test dependency); `server_tests.blood` runs the store and the whole server over loopback with a stand-in for GitHub. The server itself doesn't need `git`.
 - `blood-lint.json` allows `unwired_export`: lint reports the fetched `mcp` package's public API, which this program doesn't all use.
 - The server for each path is chosen by blood-mcp's `mcp.Servers`. Fix protocol bugs in blood-mcp, with a test there, then run `blood pkg update mcp` here.
 
@@ -25,7 +25,7 @@ blood pkg fetch && blood check && blood lint && blood test && blood build ghskil
 |---|---|
 | `main.blood` | Settings and wiring |
 | `target.blood` | A request's path to a repository and ref, checked strictly |
-| `git.blood` | `git ls-remote`, and the sparse clone |
+| `git.blood` | Refs, and the files under `skills/`, through blood-githttp |
 | `loader.blood` | Files to the skills that can be served |
 | `store.blood` | The memory and disk caches, and refreshing |
 | `budget.blood` | What one client may have fetched |
@@ -37,7 +37,7 @@ blood pkg fetch && blood check && blood lint && blood test && blood build ghskil
 
 Things to keep true:
 
-- Repositories are untrusted. Names and refs are checked before they reach a command line; git runs without credentials or hooks and with `core.symlinks=false`; only regular files listed by `ls-tree` are kept; the size of a download is capped while it's written (`ulimit -f`).
+- Repositories are untrusted. Names and refs are checked before they reach a URL; only `skills/` is fetched (blood-githttp's `read_subtree`); only regular and executable files are kept, never symbolic links or submodules; a tree entry that could lead out of the directory is refused, by githttp and again by `safe_path`; the loader reads only regular files (`lstat`); file counts are capped before blobs are fetched, and bytes while they arrive.
 - An error that means "not there" drops the cached skills, and any other keeps serving them, so `git_failure` must not take an outage for a missing repository.
 - A repository's page prints commands to paste into a shell, and a branch may be named `$(reboot)`. Build its URLs with `Target.path`, which percent-encodes the ref, and names with `server_name`.
 - MCP and the page share a URL: blood-mcp answers a `GET` that asks for `text/event-stream`, and `RepoPages` the rest, on the workers.
@@ -47,11 +47,11 @@ Things to keep true:
 
 Not deployed yet; its domain will be `ghskills.jamesward.dev`. The page at `/` shows the URL from the `Host` and `X-Forwarded-Proto` headers, so it needs no setting. For Heroku:
 
-- Buildpacks, in order: `heroku-community/apt` (the `heroku-24` run image has no `git`; `Aptfile` adds it), then `https://github.com/jamesward/buildpack-blood`. `Procfile`: `web: bin/ghskills`.
-- Config vars that git needs, since apt's files are under `/app/.apt`: `GIT_EXEC_PATH=/app/.apt/usr/lib/git-core` and `GIT_TEMPLATE_DIR=/app/.apt/usr/share/git-core/templates`. The server exits at startup when `git` doesn't run.
+- Buildpack: `https://github.com/jamesward/buildpack-blood`. `Procfile`: `web: bin/ghskills`. No `git` is needed at run time.
+- Heroku blocks io_uring, so the reactors run on epoll there (pkg/http falls back by itself).
 - A dyno's disk is emptied when it restarts, so there the disk cache only helps while the dyno runs.
-- Logs are one JSON object per line on stdout (`ghskills.JsonLog`), with `request_id` from `X-Request-ID` on the request's line and on those of a clone it caused.
-- The guard is a budget on the only costly work, fetching a repository that isn't cached: `CLIENT_FETCH_BUDGET` per client (the last `X-Forwarded-For` hop) in 10 minutes, then `429`. At most 8 requests wait for clones at once.
+- Logs are one JSON object per line on stdout (`ghskills.JsonLog`), with `request_id` from `X-Request-ID` on the request's line and on those of a fetch it caused.
+- The guard is a budget on the only costly work, fetching a repository that isn't cached: `CLIENT_FETCH_BUDGET` per client (the last `X-Forwarded-For` hop) in 10 minutes, then `429`. At most 8 requests wait for fetches at once.
 - `log-runtime-metrics`: to be turned on with the app.
 
 ## Maintenance routine

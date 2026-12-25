@@ -1,32 +1,34 @@
-/// The git layer, against repositories made on disk.
+/// The git layer, against repositories made on disk and served over loopback by `git
+/// upload-pack` (`githttp.testing`).
 namespace ghskills
 
-/// Runs a shell script in `dir`.
-priv fn sh(dir: str, script: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
-    let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-ec", script.clone()]
-    cmd.cwd = dir.clone()
-    let _ = std.sys.Process.run(cmd)?
+/// Makes `acme/tools.git` in `root`: a `main` with one skill, a symbolic link out of the
+/// repository, and a file outside `skills/`; an annotated tag `v1` before the second skill; a
+/// branch `feature/x`, and one `bare` without `skills/`, and one `big` with a file of 300 KB.
+priv fn make_repo(root: str) needs { std.sys.Process, std.sys.Fs } fails { githttp.testing.ScriptFailed } {
+    let dir = "${root}/acme/tools.git"
+    githttp.testing.init(dir)?
+    let _ = githttp.testing.sh(dir, MAKE_REPO)?
 }
 
-/// Makes `acme/tools.git`: a `main` with one skill, a symbolic link out of the repository, and a
-/// file outside `skills/`; a tag `v1` before the second skill; a branch `feature/x`, and one
-/// `bare` without `skills/`, and one `big` with a file of 300 KB.
-const MAKE_REPO: str = """
-mkdir -p acme/tools.git && cd acme/tools.git && git init -q -b main .
-git config user.name t && git config user.email t@example.com && git config commit.gpgsign false && git config tag.gpgsign false && git config uploadpack.allowFilter true
+priv const MAKE_REPO: str = """
 mkdir -p skills/one other && printf -- '---\nname: one\ndescription: One\n---\nv1' > skills/one/SKILL.md
 echo secret > other/file && ln -s /etc/passwd skills/one/link
-git add -A && git commit -qm one && git tag v1
+git add -A && git commit -qm one && git tag -a v1 -m v1
 mkdir skills/two && printf -- '---\nname: two\ndescription: Two\n---\n' > skills/two/SKILL.md && printf 'run' > skills/two/run.sh && chmod +x skills/two/run.sh
 git add -A && git commit -qm two && git branch feature/x
 git checkout -q -b bare && git rm -rq skills && git commit -qm bare && git checkout -q main
 git checkout -q -b big && head -c 300000 /dev/urandom > skills/one/blob && git add -A && git commit -qm big && git checkout -q main
 """
 
+/// The commit `what` names in `acme/tools.git`.
+priv fn rev(root: str, what: str) -> str needs { std.sys.Process } fails { githttp.testing.ScriptFailed } {
+    std.text.from_utf8_lossy(githttp.testing.sh("${root}/acme/tools.git", "git rev-parse '${what}'")?.view_of()).trim()
+}
+
 /// `exported`, or the name of the failure.
-priv fn outcome(root: str, path: str) -> str needs { ghskills.Git, std.sys.Fs } fails { std.sys.IoError, ghskills.BadPath } {
-    try { exported(root, path)? } catch {
+priv fn outcome(root: str, t: ghskills.Target) -> str needs { ghskills.Git, std.sys.Fs } fails { std.sys.IoError } {
+    try { exported(root, t)? } catch {
         ghskills.GitError.NoSkills { .. } => "no skills",
         ghskills.GitError.NotFound { .. } => "not found",
         ghskills.GitError.TooLarge { .. } => "too large",
@@ -35,15 +37,12 @@ priv fn outcome(root: str, path: str) -> str needs { ghskills.Git, std.sys.Fs } 
     }
 }
 
-/// Exports `path` and lists the files written.
-priv fn exported(root: str, path: str) -> str needs { ghskills.Git, std.sys.Fs } fails { ghskills.GitError, std.sys.IoError, ghskills.BadPath } {
-    let t = ghskills.target_of(path)?
+/// Exports `t` at the commit it resolves to, and lists the files written.
+priv fn exported(root: str, t: ghskills.Target) -> str needs { ghskills.Git, std.sys.Fs } fails { ghskills.GitError, std.sys.IoError } {
     let out = "${root}/out"
     std.sys.Fs.remove_tree(out)?
     std.sys.Fs.make_dir_all(out)?
-    let commit = ghskills.Git.export(t, "${root}/work", out)?
-    assert commit == ghskills.Git.resolve(t)?.commit
-    assert !std.sys.Fs.exists("${root}/work")?
+    ghskills.Git.export(t, ghskills.Git.resolve(t)?.commit, out)?
     let names: Vec<str> = []
     for e in std.fs_ops.walk_dir(out)? {
         if !e.is_dir { names.push(e.path[out.len() + 1..e.path.len()].clone()) }
@@ -51,48 +50,96 @@ priv fn exported(root: str, path: str) -> str needs { ghskills.Git, std.sys.Fs }
     std.text.join(names, " ")
 }
 
-test "git: only the regular files under skills/ of the ref asked for" {
-    provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.new()?
-        defer std.r#test.TempDir.close(move tmp)?
-        let root = tmp.path()
-        sh(root, MAKE_REPO)?
-        provide { ghskills.Git.Cli(ghskills.GitConfig { base: "file://${root}/" }) } {
-            assert exported(root, "/acme/tools")? == "skills/one/SKILL.md skills/two/SKILL.md skills/two/run.sh"
-            assert exported(root, "/acme/tools/feature/x")? == "skills/one/SKILL.md skills/two/SKILL.md skills/two/run.sh"
-            assert exported(root, "/acme/tools/v1")? == "skills/one/SKILL.md"
-            assert ghskills.Git.resolve(ghskills.target_of("/acme/tools/v1")?)?.kind == .Tag
-            assert ghskills.Git.resolve(ghskills.target_of("/acme/tools/main")?)?.kind == .Branch
-            assert outcome(root, "/acme/tools/bare")? == "no skills"
-            let nope = ghskills.target_of("/acme/tools/nope")?
-            assert (try ghskills.Git.resolve(nope)) is .Err(.NotFound { .. })
+/// The answers of the git layer, with `config`'s limits, against the repositories served from
+/// `root`: for each path, what `outcome` says, or for `resolve <path>`, the kind and commit.
+priv fn against(root: str, config: ghskills.GitConfig, paths: Vec<str>) -> Vec<str> needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError } {
+    let (l, port) = githttp.testing.listen()?
+    defer std.sys.Net.close_quiet(move l)
+    provide { githttp.testing.UploadPack(root, githttp.testing.Options {}) } {
+        let answers = scope {
+            let server = fork { try githttp.testing.serve(l) }
+            defer std.tasks.Task.cancel(move server)
+            provide { githttp.Transport.Live(githttp.HttpConfig { allow_http: true, allow_private: true }), ghskills.Git.Http(ghskills.GitConfig { base: "http://127.0.0.1:${port}/", ..config }) } {
+                try answer_all(root, paths)
+            }
         }
-        // Stopped while git downloads it, by the cap on the size of a file.
-        provide { ghskills.Git.Cli(ghskills.GitConfig { base: "file://${root}/", max_bytes: 100_000 }) } {
-            assert outcome(root, "/acme/tools/big")? == "too large"
-            assert outcome(root, "/acme/tools/v1")? == "skills/one/SKILL.md"
-        }
-        provide { ghskills.Git.Cli(ghskills.GitConfig { base: "file://${root}/", max_files: 1 }) } {
-            assert outcome(root, "/acme/tools")? == "too large"
-        }
+        answers?
     }
 }
 
-test "git: refs are compared whole, and a branch comes before a tag" {
-    let listed = "aaa\trefs/heads/x/refs/heads/v1\nbbb\trefs/tags/v1\nccc\trefs/heads/v1\n"
-    assert ghskills.pick_ref(listed, "v1") == .Some(ghskills.Resolved { commit: "ccc", kind: .Branch })
-    assert ghskills.pick_ref("bbb\trefs/tags/v1\n", "v1") == .Some(ghskills.Resolved { commit: "bbb", kind: .Tag })
-    assert ghskills.pick_ref("ddd\tHEAD\n", "") == .Some(ghskills.Resolved { commit: "ddd", kind: .Branch })
-    assert ghskills.pick_ref("", "") == .None
+priv fn answer_all(root: str, paths: Vec<str>) -> Vec<str> needs { ghskills.Git, std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for p in paths {
+        let resolving = p.starts_with("resolve ")
+        let path = if resolving { p[8..p.len()].clone() } else { p.clone() }
+        let .Ok(t) = try ghskills.target_of(path) else {
+            out.push("bad path")
+            continue
+        }
+        if resolving {
+            out.push(match try ghskills.Git.resolve(t) {
+                .Ok(r) => "${std.text.show(r.kind)} ${r.commit}",
+                .Err(e) => e.message(),
+            })
+        } else {
+            out.push(outcome(root, t)?)
+        }
+    }
+    out
 }
 
-test "git: a missing repository isn't an outage" {
-    let t = ghskills.target_of("/a/b")?
-    assert ghskills.git_failure(t, "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n") is .NotFound { .. }
-    assert ghskills.git_failure(t, "fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com\n") is .Failed { .. }
-    assert ghskills.git_failure(t, "remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found\n") is .NotFound { .. }
-    assert ghskills.git_failure(t, "warning: Could not find remote branch x to clone.\nfatal: Remote branch x not found in upstream origin\n") is .NotFound { .. }
-    assert ghskills.git_failure(t, "sh: 1: git: not found\n") is .Failed { .. }
+test "git: only the regular files under skills/ of the ref asked for" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path()
+        make_repo(root)?
+        let got = against(root, ghskills.GitConfig {}, ["/acme/tools", "/acme/tools/feature/x", "/acme/tools/v1", "resolve /acme/tools/v1", "resolve /acme/tools/main", "/acme/tools/bare", "resolve /acme/tools/nope", "/acme/nope"])?
+        assert got[0] == "skills/one/SKILL.md skills/two/SKILL.md skills/two/run.sh"
+        assert got[1] == "skills/one/SKILL.md skills/two/SKILL.md skills/two/run.sh"
+        assert got[2] == "skills/one/SKILL.md"
+        // The annotated tag's commit, not the tag.
+        assert got[3] == "RefKind.Tag ${rev(root, "v1^{commit}")?}"
+        assert got[4] == "RefKind.Branch ${rev(root, "main")?}"
+        assert got[5] == "no skills"
+        assert got[6] == "acme/tools@nope: no such public repository, branch or tag on GitHub"
+        assert got[7] == "not found"
+    }
+}
+
+test "git: a skills/ directory over the limits isn't read" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path()
+        make_repo(root)?
+        assert against(root, ghskills.GitConfig { max_bytes: 100_000 }, ["/acme/tools/big", "/acme/tools/v1"])? == ["too large", "skills/one/SKILL.md"]
+        assert against(root, ghskills.GitConfig { max_files: 1 }, ["/acme/tools"])? == ["too large"]
+    }
+}
+
+test "git: what githttp's errors mean" {
+    let t = ghskills.Target { owner: "a", repo: "b" }
+    assert ghskills.git_failure(t, .Missing(.Repository { url: "u" })) is .NotFound { .. }
+    assert ghskills.git_failure(t, .Missing(.Ref { name: "x" })) is .NotFound { .. }
+    assert ghskills.git_failure(t, .Missing(.Path { path: "skills" })) is .NoSkills { .. }
+    assert ghskills.git_failure(t, .TooLarge { limit: .Bytes, max: 1 }) is .TooLarge { .. }
+    // GitHub redirects a renamed repository.
+    assert ghskills.git_failure(t, .Failed(.Status { status: 301 })) is .NotFound { .. }
+    assert ghskills.git_failure(t, .Failed(.Status { status: 500 })) is .Failed { .. }
+    assert ghskills.git_failure(t, .Failed(.Network { reason: "down" })) is .Failed { .. }
+}
+
+test "git: refs are compared whole, and a branch comes before a tag" {
+    let a = githttp.ObjectId.parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") ?? return assert false
+    let b = githttp.ObjectId.parse("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") ?? return assert false
+    let c = githttp.ObjectId.parse("cccccccccccccccccccccccccccccccccccccccc") ?? return assert false
+    let listed: Vec<githttp.Ref> = [githttp.Ref { name: "refs/heads/x/refs/heads/v1", id: a.clone() }, githttp.Ref { name: "refs/tags/v1", id: b.clone(), peeled: .Some(c.clone()) }]
+    assert ghskills.pick_ref(listed, "v1") == .Some(ghskills.Resolved { commit: c.hex(), kind: .Tag })
+    listed.push(githttp.Ref { name: "refs/heads/v1", id: a.clone() })
+    assert ghskills.pick_ref(listed, "v1") == .Some(ghskills.Resolved { commit: a.hex(), kind: .Branch })
+    assert ghskills.pick_ref([githttp.Ref { name: "HEAD", id: c.clone() }], "") == .Some(ghskills.Resolved { commit: c.hex(), kind: .Branch })
+    assert ghskills.pick_ref([], "") == .None
 }
 
 test "git: a path from a repository stays where it's put" {
@@ -109,7 +156,7 @@ test "git: only regular files are loaded, never what a link points to" {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close(move tmp)?
         let root = tmp.path()
-        sh(root, "mkdir -p skills/one && printf -- '---\\nname: one\\ndescription: One\\n---\\n' > skills/one/SKILL.md && echo secret > outside && ln -s ../../outside skills/one/link")?
+        let _ = githttp.testing.sh(root, "mkdir -p skills/one && printf -- '---\\nname: one\\ndescription: One\\n---\\n' > skills/one/SKILL.md && echo secret > outside && ln -s ../../outside skills/one/link")?
         let loaded = ghskills.load_dir(ghskills.Target { owner: "a", repo: "b" }, "${root}/skills")?
         assert loaded.skills.len() == 1
         let names: Vec<str> = []
