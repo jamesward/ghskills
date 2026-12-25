@@ -36,7 +36,7 @@ Lock {
       name: "mcp"
       url: "https://github.com/jamesward/blood-mcp"
       version: "0.1.0"
-      ref: "refs/heads/claude/sleepy-mayer-o93bzw"
+      ref: "refs/heads/main"
       commit: "0acd581e9018509d899e5824989ed32b7e4f380f"
       hash: "blake3:1aaca808ef2dda6db575e7266b5720c6c9abea75362b3e8ab941134e45153b45"
       deps: ["http", "http.tls", "jose", "yaml"]

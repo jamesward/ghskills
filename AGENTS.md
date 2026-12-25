@@ -56,4 +56,3 @@ Not deployed yet. For Heroku:
 ## Exceptions
 
 - No scanner-probe detection or client flagging: there's no guard library for Blood, and a probe costs only a `404`.
-- `package.blood` takes `mcp` from the branch `claude/sleepy-mayer-o93bzw` of blood-mcp, which adds `mcp.Servers`. Once it's merged, change it to `main` and run `blood pkg update mcp`.
