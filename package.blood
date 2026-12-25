@@ -1,7 +1,7 @@
 Package {
     name: "ghskills"
     version: "0.1.0"
-    toolchain: "0.0.21"
+    toolchain: "0.0.23"
     entry: "ghskills.main"
     deps: [
         Dep {
@@ -11,7 +11,7 @@ Package {
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep {
-            name: "html",
+            name: "whatwg",
             source: .Git { url: "https://github.com/jamesward/blood-html", branch: "main" },
             caps: [],
         }

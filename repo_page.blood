@@ -2,8 +2,8 @@
 /// An MCP client's `GET` (one accepting `text/event-stream`) is MCP's, not this.
 namespace ghskills
 
-@derive(html.Document)
-@html.Document(src: """
+@derive(whatwg.Document)
+@whatwg.Document(src: """
     <!doctype html>
     <html lang="en">
     <head>
@@ -36,13 +36,13 @@ namespace ghskills
     """)
 pub struct ghskills.RepoPage {
     title: str
-    home: html.Url
+    home: whatwg.Url
     /// The skills on GitHub, at the commit served.
-    source: html.Url
+    source: whatwg.Url
     url: str
     ref: Option<str>
     kind: str
-    default_url: html.Url
+    default_url: whatwg.Url
     placeholder: str
     skills: Vec<ghskills.SkillLine>
     commit: str
@@ -58,14 +58,14 @@ pub struct ghskills.SkillLine {
 /// The page for `t`, served as `found` by the server at `base`.
 pub fn ghskills.repo_page(base: str, t: ghskills.Target, found: ghskills.Served, refresh_ms: u64) -> str {
     let default = ghskills.Target { owner: t.owner.clone(), repo: t.repo.clone() }
-    let home = html.Url.parse(base) ?? return ""
-    let source = html.Url.parse("https://github.com/${t.owner}/${t.repo}/tree/${found.commit}/skills") ?? return ""
-    let default_url = html.Url.parse("${base}${default.path()}") ?? return ""
+    let home = whatwg.Url.parse(base) ?? return ""
+    let source = whatwg.Url.parse("https://github.com/${t.owner}/${t.repo}/tree/${found.commit}/skills") ?? return ""
+    let default_url = whatwg.Url.parse("${base}${default.path()}") ?? return ""
     let skills: Vec<ghskills.SkillLine> = []
     for s in found.skills { skills.push(ghskills.SkillLine { name: s.name.clone(), description: s.description.clone() }) }
     let first = if skills.is_empty() { "SKILL" } else { skills[0].name.clone() }
     let is_tag = found.kind is .Tag
-    html.render_page(ghskills.RepoPage {
+    whatwg.render_page(ghskills.RepoPage {
         title: "${t.owner}/${t.repo}",
         home,
         source,
@@ -81,8 +81,8 @@ pub fn ghskills.repo_page(base: str, t: ghskills.Target, found: ghskills.Served,
     }).into_str()
 }
 
-@derive(html.Document)
-@html.Document(src: """
+@derive(whatwg.Document)
+@whatwg.Document(src: """
     <!doctype html>
     <html lang="en">
     <head>
@@ -101,11 +101,11 @@ pub fn ghskills.repo_page(base: str, t: ghskills.Target, found: ghskills.Served,
     </html>
     """)
 pub struct ghskills.RefusedPage {
-    home: html.Url
+    home: whatwg.Url
     message: str
 }
 
 pub fn ghskills.refused_page(base: str, message: str) -> str {
-    let home = html.Url.parse(base) ?? return ""
-    html.render_page(ghskills.RefusedPage { home, message: message.clone() }).into_str()
+    let home = whatwg.Url.parse(base) ?? return ""
+    whatwg.render_page(ghskills.RefusedPage { home, message: message.clone() }).into_str()
 }

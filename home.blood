@@ -16,9 +16,9 @@ pub fn ghskills.base_url(host: str, forwarded_proto: str) -> str {
     "${scheme}://${name}/"
 }
 
-/// The page, checked when compiled (`html.Document`).
-@derive(html.Document)
-@html.Document(src: """
+/// The page, checked when compiled (`whatwg.Document`).
+@derive(whatwg.Document)
+@whatwg.Document(src: """
     <!doctype html>
     <html lang="en">
     <head>
@@ -63,7 +63,7 @@ pub fn ghskills.base_url(host: str, forwarded_proto: str) -> str {
     """)
 pub struct ghskills.HomePage {
     /// The server's URL.
-    base: html.Url
+    base: whatwg.Url
     /// How often a branch is checked.
     refresh: str
     setup: ghskills.Setup
@@ -77,9 +77,9 @@ pub fn ghskills.interval(ms: u64) -> str {
 
 /// The page, for a server at `base` (as `ghskills.base_url` gives it).
 pub fn ghskills.home_page(base: str, refresh_ms: u64) -> str {
-    let url = html.Url.parse(base) ?? return ""
+    let url = whatwg.Url.parse(base) ?? return ""
     let example = ghskills.Target { owner: "jamesward", repo: "skills" }
-    html.render_page(ghskills.HomePage {
+    whatwg.render_page(ghskills.HomePage {
         base: url,
         refresh: ghskills.interval(refresh_ms),
         setup: ghskills.setup_for(base, example, "zen-of-james"),

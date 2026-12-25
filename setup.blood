@@ -2,8 +2,8 @@
 namespace ghskills
 
 /// The steps for each agent, from the agents' docs.
-@derive(html.Template)
-@html.Template(src: """
+@derive(whatwg.Template)
+@whatwg.Template(src: """
     <h2>Claude Code</h2>
     <p>Needs v2.1.331 or later. Add the server:</p>
     <pre>claude mcp add --transport http {{name}} {{url}}</pre>

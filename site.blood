@@ -114,7 +114,7 @@ priv fn ghskills.repo_response(base: str, path: str, who: ghskills.Caller, refre
 /// The program's routes beside MCP's, on each reactor thread.
 pub layer ghskills.Routes(refresh_ms: u64): mcp.Routes needs { ghskills.Store, mcp.Servers, std.Log, mcp.Features, mcp.TokenVerifier, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     fn serve(r: mcp.Reactor) {
-        provide { ghskills.Site.Live(refresh_ms), ghskills.Site.App, http.Exchange.FromApp, ghskills.RepoRoutes, ghskills.RequestLog, ghskills.RepoPages(refresh_ms) } { mcp.serve_reactor_for(r) }
+        provide { ghskills.Site.Live(refresh_ms), ghskills.Site.Http.App, http.Exchange.FromApp, ghskills.RepoRoutes, ghskills.RequestLog, ghskills.RepoPages(refresh_ms) } { mcp.serve_reactor_for(r) }
     }
 }
 
