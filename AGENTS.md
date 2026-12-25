@@ -41,7 +41,7 @@ Things to keep true:
 
 ## Production
 
-Not deployed yet. For Heroku:
+Not deployed yet; its domain will be `ghskills.jamesward.dev`. The page at `/` shows the URL from the `Host` and `X-Forwarded-Proto` headers, so it needs no setting. For Heroku:
 
 - Buildpacks, in order: `heroku-community/apt` (the `heroku-24` run image has no `git`; `Aptfile` adds it), then `https://github.com/jamesward/buildpack-blood`. `Procfile`: `web: bin/ghskills`.
 - Config vars that git needs, since apt's files are under `/app/.apt`: `GIT_EXEC_PATH=/app/.apt/usr/lib/git-core` and `GIT_TEMPLATE_DIR=/app/.apt/usr/share/git-core/templates`. The server exits at startup when `git` doesn't run.

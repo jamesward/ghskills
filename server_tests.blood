@@ -252,7 +252,7 @@ test "home: the page's URL comes from a plain host name" {
     assert ghskills.base_url("example.com", "http") == "http://example.com/"
     assert ghskills.base_url("example.com", "javascript") == "https://example.com/"
     for bad in ["", "a b", "x\"onload=\"y", "evil.com/path", "évil.com"] {
-        assert ghskills.base_url(bad, "") == "http://localhost:8080/"
+        assert ghskills.base_url(bad, "") == "https://ghskills.jamesward.dev/"
     }
     assert ghskills.home_page("https://example.com/", 90000).contains("every 90 seconds.")
 }

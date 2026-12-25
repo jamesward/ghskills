@@ -3,14 +3,14 @@
 namespace ghskills
 
 /// The server's own URL, as the request names it: `https` unless the router says otherwise or
-/// it's local, and the host only if it's a plain host name, else the default local one.
+/// it's local, and the host only if it's a plain host name, else the production one.
 pub fn ghskills.base_url(host: str, forwarded_proto: str) -> str {
     let h = host.trim().lower()
     let plain = !h.is_empty() && h.len() <= 253 && (for i in 0..h.len() {
         let b = h.byte(i)
         if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '.' || b == '-' || b == ':') { break false }
     } else { true })
-    let name = if plain { h } else { "localhost:8080" }
+    let name = if plain { h } else { "ghskills.jamesward.dev" }
     let local = name.starts_with("localhost") || name.starts_with("127.")
     let scheme = if forwarded_proto == "http" || forwarded_proto == "https" { forwarded_proto.clone() } else if local { "http" } else { "https" }
     "${scheme}://${name}/"
