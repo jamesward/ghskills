@@ -46,26 +46,31 @@ pub service ghskills.Site {
     fn health() -> http.Response
 
     @http.get(path: "/")
-    fn home() -> http.Response
+    @http.headers(host: "Host", proto: "X-Forwarded-Proto")
+    fn home(host: Option<str>, proto: Option<str>) -> http.Response
 }
 
-pub layer ghskills.Site.Live: ghskills.Site needs { ghskills.Store } {
+pub layer ghskills.Site.Live(refresh_ms: u64): ghskills.Site needs { ghskills.Store } {
     fn health() -> http.Response {
         let s = ghskills.Store.stats()
         let h = ghskills.Health { status: "ok", version: ghskills.VERSION, repositoriesInMemory: s.in_memory, repositoriesOnDisk: s.on_disk, diskBytes: s.disk_bytes }
         http.Response { status: 200u16, content_type: "application/json", headers: "", body: http.Body.Text(std.json.encode(h)) }
     }
-    fn home() -> http.Response {
-        http.Response { status: 200u16, content_type: "text/plain; charset=utf-8", headers: "Cache-Control: public, max-age=300\r\nX-Content-Type-Options: nosniff\r\n", body: http.Body.Text(HOME) }
+    fn home(host: Option<str>, proto: Option<str>) -> http.Response {
+        let page = ghskills.home_page(ghskills.base_url(host ?? "", proto ?? ""), refresh_ms)
+        http.Response {
+            status: 200u16,
+            content_type: "text/html; charset=utf-8",
+            headers: "Cache-Control: public, max-age=300\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n",
+            body: http.Body.Text(page),
+        }
     }
 }
 
-priv const HOME: str = "ghskills: the Agent Skills of any public GitHub repository, over MCP.\n\nAdd an MCP server (Streamable HTTP, no sign-in) whose URL is this host and:\n\n  /<owner>/<repo>            the skills/ directory of the default branch\n  /<owner>/<repo>/<ref>      of a branch or a tag\n\nFor example /jamesward/skills. Skills are served through the MCP Skills extension\n(io.modelcontextprotocol/skills), as skill://<owner>/<repo>/<skill>/SKILL.md.\n\nhttps://github.com/jamesward/ghskills\n"
-
 /// The program's routes beside MCP's, on each reactor thread.
-pub layer ghskills.Routes: mcp.Routes needs { ghskills.Store, mcp.Servers, std.Log, mcp.Features, mcp.TokenVerifier, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+pub layer ghskills.Routes(refresh_ms: u64): mcp.Routes needs { ghskills.Store, mcp.Servers, std.Log, mcp.Features, mcp.TokenVerifier, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     fn serve(r: mcp.Reactor) {
-        provide { ghskills.Site.Live, ghskills.Site.App, http.Exchange.FromApp, ghskills.RequestLog, http.WorkerHandler.None } { mcp.serve_reactor_for(r) }
+        provide { ghskills.Site.Live(refresh_ms), ghskills.Site.App, http.Exchange.FromApp, ghskills.RequestLog, http.WorkerHandler.None } { mcp.serve_reactor_for(r) }
     }
 }
 

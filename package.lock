@@ -1,6 +1,14 @@
 Lock {
   deps: [
     LockedDep {
+      name: "html"
+      url: "https://github.com/jamesward/blood-html"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "6e1ae3b9719b202aa15aeb026cb17f453f470734"
+      hash: "blake3:0699ceab83687c8b50f03ea185e7a811c37d0cf84e605b1a2353c3984e2d17ac"
+    }
+    LockedDep {
       name: "http"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

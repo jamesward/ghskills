@@ -61,7 +61,7 @@ pub fn main() -> u8 {
                     mcp.Webhooks.None,
                     mcp.TokenVerifier.None,
                     ghskills.Repositories(store.refresh_ms),
-                    ghskills.Routes,
+                    ghskills.Routes(store.refresh_ms),
                 } {
                     let listener = std.sys.Net.listen(std.sys.SocketAddr.unspecified(port.to_u16()), std.sys.ListenOptions { backlog: 1_024 })?
                     defer std.sys.Net.close_quiet(move listener)

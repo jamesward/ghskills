@@ -30,6 +30,7 @@ blood pkg fetch && blood check && blood lint && blood test && blood build ghskil
 | `store.blood` | The memory and disk caches, and refreshing |
 | `budget.blood` | What one client may have fetched |
 | `site.blood` | `mcp.Servers`, `/health`, `/`, the request log |
+| `home.blood` | The page at `/`: how to add a repository to each agent, from the agents' docs |
 | `log.blood` | JSON log lines |
 
 Things to keep true:

@@ -202,7 +202,7 @@ test "server: a repository's skills at its path, over HTTP" {
             mcp.Webhooks.None,
             mcp.TokenVerifier.None,
             ghskills.Repositories(config.refresh_ms),
-            ghskills.Routes,
+            ghskills.Routes(config.refresh_ms),
         } {
             let listener = mcp.listen_local(0)?
             defer std.sys.Net.close_quiet(move listener)
@@ -217,7 +217,7 @@ test "server: a repository's skills at its path, over HTTP" {
                 let over = post(port, "/acme/fourth")?
                 let bad = post(port, "/.env/x")?
                 let health = http_text(port, "GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")?
-                let home = http_text(port, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")?
+                let home = http_text(port, "GET / HTTP/1.1\r\nHost: skills.example\r\nConnection: close\r\n\r\n")?
                 (seen, missing, cached, over, bad, health, home)
             }
             let lines = seen?
@@ -233,7 +233,10 @@ test "server: a repository's skills at its path, over HTTP" {
             assert over.contains("Retry-After: ")
             assert bad.starts_with("HTTP/1.1 404")
             assert health.contains("\"repositoriesInMemory\":3")
-            assert home.contains("/<owner>/<repo>")
+            assert home.starts_with("HTTP/1.1 200")
+            assert home.contains("Content-Security-Policy: default-src 'none'")
+            assert home.contains("claude mcp add --transport http jamesward-skills https://skills.example/jamesward/skills<")
+            assert home.contains("every 5 minutes.")
             // What a request logs carries its id.
             let fetched = for line in text(dir, "log").lines() {
                 if line.contains("Repository fetched") && line.contains("acme/third") { break line.clone() }
@@ -241,4 +244,15 @@ test "server: a repository's skills at its path, over HTTP" {
             assert fetched.contains("\"request_id\":\"req-1\"")
         }
     }
+}
+
+test "home: the page's URL comes from a plain host name" {
+    assert ghskills.base_url("Example.COM", "") == "https://example.com/"
+    assert ghskills.base_url("localhost:18080", "") == "http://localhost:18080/"
+    assert ghskills.base_url("example.com", "http") == "http://example.com/"
+    assert ghskills.base_url("example.com", "javascript") == "https://example.com/"
+    for bad in ["", "a b", "x\"onload=\"y", "evil.com/path", "évil.com"] {
+        assert ghskills.base_url(bad, "") == "http://localhost:8080/"
+    }
+    assert ghskills.home_page("https://example.com/", 90000).contains("every 90 seconds.")
 }
