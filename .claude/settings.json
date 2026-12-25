@@ -1,10 +1,7 @@
 {
   "enabledMcpjsonServers": [
-    "skills"
-  ],
-  "permissions": {
-    "allow": [
-      "Bash(git clone -q --depth 1 https://github.com/jamesward/skills /tmp/jamesward-skills || git -C /tmp/jamesward-skills pull -q)"
-    ]
-  }
+    "skills",
+    "blood-skill",
+    "heroku-ops"
+  ]
 }
