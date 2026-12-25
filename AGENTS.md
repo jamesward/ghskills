@@ -45,14 +45,14 @@ Things to keep true:
 
 ## Production
 
-Not deployed yet; its domain will be `ghskills.jamesward.dev`. The page at `/` shows the URL from the `Host` and `X-Forwarded-Proto` headers, so it needs no setting. For Heroku:
+Deployed to the Heroku app `ghskills` at `ghskills.jamesward.dev`; pushes to `main` deploy it. The page at `/` shows the URL from the `Host` and `X-Forwarded-Proto` headers, so it needs no setting. For Heroku:
 
 - Buildpack: `https://github.com/jamesward/buildpack-blood`. `Procfile`: `web: bin/ghskills`. No `git` is needed at run time.
 - Heroku blocks io_uring, so the reactors run on epoll there (pkg/http falls back by itself).
 - A dyno's disk is emptied when it restarts, so there the disk cache only helps while the dyno runs.
 - Logs are one JSON object per line on stdout (`ghskills.JsonLog`), with `request_id` from `X-Request-ID` on the request's line and on those of a fetch it caused.
 - The guard is a budget on the only costly work, fetching a repository that isn't cached: `CLIENT_FETCH_BUDGET` per client (the last `X-Forwarded-For` hop) in 10 minutes, then `429`. At most 8 requests wait for fetches at once.
-- `log-runtime-metrics`: to be turned on with the app.
+- `log-runtime-metrics` is on.
 
 ## Maintenance routine
 
