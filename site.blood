@@ -48,6 +48,9 @@ pub service ghskills.Site {
     @http.get(path: "/")
     @http.headers(host: "Host", proto: "X-Forwarded-Proto")
     fn home(host: Option<str>, proto: Option<str>) -> http.Response
+
+    @http.get(path: "/style.css")
+    fn style() -> http.Response
 }
 
 pub layer ghskills.Site.Live(refresh_ms: u64): ghskills.Site needs { ghskills.Store } {
@@ -58,19 +61,60 @@ pub layer ghskills.Site.Live(refresh_ms: u64): ghskills.Site needs { ghskills.St
     }
     fn home(host: Option<str>, proto: Option<str>) -> http.Response {
         let page = ghskills.home_page(ghskills.base_url(host ?? "", proto ?? ""), refresh_ms)
-        http.Response {
-            status: 200u16,
-            content_type: "text/html; charset=utf-8",
-            headers: "Cache-Control: public, max-age=300\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n",
-            body: http.Body.Text(page),
-        }
+        ghskills.page_response(200u16, page, "Cache-Control: public, max-age=300\r\n")
     }
+    fn style() -> http.Response {
+        http.Response { status: 200u16, content_type: "text/css; charset=utf-8", headers: "Cache-Control: public, max-age=300\r\nX-Content-Type-Options: nosniff\r\n", body: http.Body.Text(ghskills.STYLE) }
+    }
+}
+
+/// The paths of repositories, as pkg/http route patterns.
+pub const ghskills.REPO_PATH: str = "/{owner}/{repo}"
+pub const ghskills.REF_PATH: str = "/{owner}/{repo}/*ref"
+
+/// The route ids of the repositories' pages, above those of `ghskills.Site`.
+priv const REPO_PAGE: u32 = 1_000
+priv const REF_PAGE: u32 = 1_001
+
+/// Adds the repositories' pages, on the paths MCP is served at. They run on the workers, since
+/// a repository may have to be cloned first.
+pub layer ghskills.RepoRoutes: http.Exchange needs { http.Exchange } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.Exchange.routes(mut b)?
+        b.add_with_plan(.Get, ghskills.REPO_PATH, REPO_PAGE, http.BodyPlan.Worker {})?
+        b.add_with_plan(.Get, ghskills.REF_PATH, REF_PAGE, http.BodyPlan.Worker {})?
+    }
+    ..
+}
+
+/// Answers a browser's `GET` of a repository's path.
+pub layer ghskills.RepoPages(refresh_ms: u64): http.WorkerHandler needs { ghskills.Store } {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let base = ghskills.base_url(req.header("host") ?? "", req.header("x-forwarded-proto") ?? "")
+        let who = ghskills.Caller { client: ghskills.client_of(req.header("x-forwarded-for")), request_id: req.header("x-request-id") ?? "" }
+        http.Outcome.Reply(ghskills.repo_response(base, std.text.from_utf8_lossy(req.path()), who, refresh_ms))
+    }
+}
+
+/// The page for the repository `path` names, or why there's none, with the status an MCP
+/// client gets. The same URL answers MCP, so caches must tell the two apart by `Accept`.
+priv fn ghskills.repo_response(base: str, path: str, who: ghskills.Caller, refresh_ms: u64) -> http.Response needs { ghskills.Store } {
+    let t = ghskills.target_of(path) catch {
+        ghskills.BadPath { message } => return ghskills.page_response(404u16, ghskills.refused_page(base, message), "Vary: Accept\r\n"),
+    }
+    let found = ghskills.Store.find(t, who) catch {
+        e => {
+            let r = ghskills.refusal_of(e)
+            return ghskills.page_response(r.status, ghskills.refused_page(base, r.message), "Vary: Accept\r\n${r.headers}")
+        },
+    }
+    ghskills.page_response(200u16, ghskills.repo_page(base, t, found, refresh_ms), "Vary: Accept\r\nCache-Control: public, max-age=60\r\n")
 }
 
 /// The program's routes beside MCP's, on each reactor thread.
 pub layer ghskills.Routes(refresh_ms: u64): mcp.Routes needs { ghskills.Store, mcp.Servers, std.Log, mcp.Features, mcp.TokenVerifier, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     fn serve(r: mcp.Reactor) {
-        provide { ghskills.Site.Live(refresh_ms), ghskills.Site.App, http.Exchange.FromApp, ghskills.RequestLog, http.WorkerHandler.None } { mcp.serve_reactor_for(r) }
+        provide { ghskills.Site.Live(refresh_ms), ghskills.Site.App, http.Exchange.FromApp, ghskills.RepoRoutes, ghskills.RequestLog, ghskills.RepoPages(refresh_ms) } { mcp.serve_reactor_for(r) }
     }
 }
 

@@ -12,7 +12,7 @@ pub fn ghskills.server() -> mcp.Server {
 /// The HTTP settings: any `Host` (it's a public server behind a router), and a pattern for
 /// every repository's path. Workers wait for clones, up to `StoreConfig.max_waiting` of them.
 pub fn ghskills.http_config() -> mcp.HttpConfig {
-    mcp.HttpConfig { path: "/{owner}/{repo}", more_paths: ["/{owner}/{repo}/*ref"], workers: 16, reactors: 4, allowed_hosts: ["*"] }
+    mcp.HttpConfig { path: ghskills.REPO_PATH, more_paths: [ghskills.REF_PATH], workers: 16, reactors: 4, allowed_hosts: ["*"] }
 }
 
 /// How often the branches in use are looked over for those due a refresh.

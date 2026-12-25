@@ -1,0 +1,114 @@
+/// How to add one server URL to each agent that loads skills over MCP, and what every page shares.
+namespace ghskills
+
+/// The steps for each agent, from the agents' docs.
+@derive(html.Template)
+@html.Template(src: """
+    <h2>Claude Code</h2>
+    <p>Needs v2.1.331 or later. Add the server:</p>
+    <pre>claude mcp add --transport http {{name}} {{url}}</pre>
+    {{#if with_ref as ref_url}}<p>For a branch or a tag:</p>
+    <pre>claude mcp add --transport http {{name}} {{ref_url}}</pre>{{/if}}
+    <p>Then ask for something a skill covers, or run one by name:</p>
+    <pre>/{{name}}:{{skill}}</pre>
+    <p class="muted"><a href="https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers">MCP skills</a> are on for Pro, Max and Ultra plans and API keys. Team and Enterprise organizations have to turn them on (until 21 January 2027, when they're on by default). They don't work in <code>claude -p</code>, GitHub Actions or the Agent SDK. Claude Code shows up to 100 skills from a server.</p>
+
+    <h2>Claude</h2>
+    <p>On the web and in the desktop and mobile apps, skills come from connectors. In <a href="https://claude.ai/customize/connectors">Connectors</a>, add a custom connector with this URL, and no sign-in:</p>
+    <pre>{{url}}</pre>
+    {{#if with_ref as ref_url}}<p>Or, for a branch or a tag:</p>
+    <pre>{{ref_url}}</pre>{{/if}}
+    <p class="muted">Claude connects from Anthropic's servers, so the URL has to be reachable from the internet. On Team and Enterprise plans, the organization turns skills on. See <a href="https://claude.com/docs/connectors/building/skills">where skills load</a>.</p>
+
+    <h2>VS Code</h2>
+    <p>Skills from MCP servers are <a href="https://code.visualstudio.com/docs/agent-customization/agent-skills">experimental</a>, and need a Copilot session, not a Local one. Turn on the <code>chat.agentHost.mcpSkills.enabled</code> setting, and add the server to <code>.mcp.json</code> in your workspace:</p>
+    <pre>{{vscode}}</pre>
+    {{#if with_ref as ref_url}}<p>For a branch or a tag, the <code>url</code> is <code>{{ref_url}}</code>.</p>{{/if}}
+    <p>Start a new session, then type <code>/</code> and pick a skill, such as <code>/{{name}}:{{skill}}</code>. VS Code asks before it loads a server's skills.</p>
+
+    <h2>Kiro CLI</h2>
+    <p>Needs <a href="https://kiro.dev/changelog/cli/3-7/">3.7</a> or later. Add the server:</p>
+    <pre>kiro-cli mcp add --name {{name}} --url {{url}}</pre>
+    {{#if with_ref as ref_url}}<p>For a branch or a tag:</p>
+    <pre>kiro-cli mcp add --name {{name}} --url {{ref_url}}</pre>{{/if}}
+    <p class="muted">Its skills join your local ones, as <code>mcp/{{name}}::{{skill}}</code>. Kiro asks before it loads one.</p>
+
+    <h2>opencode</h2>
+    <p>Needs a recent <a href="https://opencode.ai/">opencode</a> v2 (the <code>@opencode/cli</code> package): 2.6.7 works, and 2.4.6 and earlier had skills over MCP turned off. Add the server, from your project's directory:</p>
+    <pre>opencode mcp add {{name}} --url {{url}}</pre>
+    {{#if with_ref as ref_url}}<p>For a branch or a tag:</p>
+    <pre>opencode mcp add {{name}} --url {{ref_url}}</pre>{{/if}}
+    <p class="muted">Its skills are listed as <code>{{name}}:{{skill}}</code>, and load without asking you first. The <a href="https://opencode.ai/docs/skills/">docs</a> have a rule that makes opencode ask.</p>
+    """)
+pub struct ghskills.Setup {
+    /// The MCP server's URL. Its path is percent-encoded, so it's one plain word in a shell.
+    url: str
+    /// The name to add the server under.
+    name: str
+    /// One of its skills, for the examples.
+    skill: str
+    /// `url` with a stand-in for a branch or tag, when `url` has none.
+    with_ref: Option<str>
+    /// The `.mcp.json` for VS Code.
+    vscode: str
+}
+
+/// What stands for a branch or a tag in the examples.
+pub const ghskills.REF_PLACEHOLDER: str = "BRANCH_OR_TAG"
+
+/// The steps for `t`, on the server at `base`, with `skill` in the examples.
+pub fn ghskills.setup_for(base: str, t: ghskills.Target, skill: str) -> ghskills.Setup {
+    let url = "${base}${t.path()}"
+    let name = ghskills.server_name(t)
+    ghskills.Setup {
+        with_ref: if t.ref.is_empty() { .Some("${url}/${ghskills.REF_PLACEHOLDER}") } else { .None },
+        vscode: "{\n  \"mcpServers\": {\n    \"${name}\": {\n      \"type\": \"http\",\n      \"url\": \"${url}\"\n    }\n  }\n}",
+        url,
+        name,
+        skill: skill.clone(),
+    }
+}
+
+/// `owner-repo`, or `owner-repo-ref`: letters, digits, `-` and `_` only, as agents ask of a
+/// server's name.
+pub fn ghskills.server_name(t: ghskills.Target) -> str {
+    let text = if t.ref.is_empty() { "${t.owner}-${t.repo}" } else { "${t.owner}-${t.repo}-${t.ref}" }
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+        out = "${out}${if plain { text[i..i + 1].clone() } else { "-" }}"
+    }
+    out
+}
+
+/// The pages' stylesheet, `/style.css`.
+pub const ghskills.STYLE: str = """
+    body { font: 16px/1.55 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; color: #1b1b1b; }
+    h1 { font-size: 1.8rem; margin-bottom: .2rem; }
+    h2 { font-size: 1.3rem; margin-top: 2.2rem; border-bottom: 1px solid #ddd; padding-bottom: .2rem; }
+    code, pre { font: 14px/1.45 ui-monospace, monospace; background: #f4f4f4; border-radius: 4px; }
+    code { padding: .1rem .3rem; overflow-wrap: anywhere; }
+    pre { padding: .7rem .9rem; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .note { background: #fff8e1; border-left: 4px solid #f0b400; padding: .6rem .9rem; }
+    .note p { margin: 0; }
+    .muted { color: #666; font-size: .9rem; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #161616; color: #e6e6e6; }
+      code, pre { background: #262626; }
+      h2 { border-color: #333; }
+      .note { background: #2b2410; }
+      .muted { color: #999; }
+      a { color: #8ab4f8; }
+    }
+    """
+
+/// A page's response.
+pub fn ghskills.page_response(status: u16, page: str, headers: str) -> http.Response {
+    http.Response {
+        status,
+        content_type: "text/html; charset=utf-8",
+        headers: "X-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'self'\r\n${headers}",
+        body: http.Body.Text(page.clone()),
+    }
+}

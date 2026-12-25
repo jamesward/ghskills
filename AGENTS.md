@@ -29,14 +29,18 @@ blood pkg fetch && blood check && blood lint && blood test && blood build ghskil
 | `loader.blood` | Files to the skills that can be served |
 | `store.blood` | The memory and disk caches, and refreshing |
 | `budget.blood` | What one client may have fetched |
-| `site.blood` | `mcp.Servers`, `/health`, `/`, the request log |
-| `home.blood` | The page at `/`: how to add a repository to each agent, from the agents' docs |
+| `site.blood` | `mcp.Servers`, the routes beside MCP's, the request log |
+| `home.blood` | The page at `/` |
+| `repo_page.blood` | The page a browser gets at a repository's MCP URL, or why there's none |
+| `setup.blood` | The steps for each agent, from the agents' docs, on both pages; the stylesheet |
 | `log.blood` | JSON log lines |
 
 Things to keep true:
 
 - Repositories are untrusted. Names and refs are checked before they reach a command line; git runs without credentials or hooks and with `core.symlinks=false`; only regular files listed by `ls-tree` are kept; the size of a download is capped while it's written (`ulimit -f`).
 - An error that means "not there" drops the cached skills, and any other keeps serving them, so `git_failure` must not take an outage for a missing repository.
+- A repository's page prints commands to paste into a shell, and a branch may be named `$(reboot)`. Build its URLs with `Target.path`, which percent-encodes the ref, and names with `server_name`.
+- MCP and the page share a URL: blood-mcp answers a `GET` that asks for `text/event-stream`, and `RepoPages` the rest, on the workers.
 - Every request copies its repository's skills out of the memory cache, so memory use follows `workers` times the size of a repository.
 
 ## Production

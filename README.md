@@ -51,6 +51,6 @@ blood build ghskills.main -o bin/ghskills
 | `CLIENT_FETCH_BUDGET` | `30` | Uncached repositories per client in 10 minutes; `0` for no limit |
 | `LOG_LEVEL` | `INFO` | |
 
-`GET /` is a page on how to add a repository's skills to Claude Code, Claude, VS Code, Kiro and opencode. `GET /health` answers `200` with counts of the cached repositories.
+In a browser, `/` says how to add a repository's skills to Claude Code, Claude, VS Code, Kiro and opencode, and a repository's own URL (such as `/anomalyco/blood`, or `/anomalyco/blood/<ref>`) lists its skills with the same steps filled in for it. `GET /health` answers `200` with counts of the cached repositories.
 
 See [AGENTS.md](AGENTS.md) for the build, tests and deployment.

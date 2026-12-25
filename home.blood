@@ -25,25 +25,7 @@ pub fn ghskills.base_url(host: str, forwarded_proto: str) -> str {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>ghskills: any GitHub repository's skills over MCP</title>
-    <style>
-    body { font: 16px/1.55 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; color: #1b1b1b; }
-    h1 { font-size: 1.8rem; margin-bottom: .2rem; }
-    h2 { font-size: 1.3rem; margin-top: 2.2rem; border-bottom: 1px solid #ddd; padding-bottom: .2rem; }
-    code, pre { font: 14px/1.45 ui-monospace, monospace; background: #f4f4f4; border-radius: 4px; }
-    code { padding: .1rem .3rem; overflow-wrap: anywhere; }
-    pre { padding: .7rem .9rem; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-    .note { background: #fff8e1; border-left: 4px solid #f0b400; padding: .6rem .9rem; }
-    .note p { margin: 0; }
-    .muted { color: #666; font-size: .9rem; }
-    @media (prefers-color-scheme: dark) {
-      body { background: #161616; color: #e6e6e6; }
-      code, pre { background: #262626; }
-      h2 { border-color: #333; }
-      .note { background: #2b2410; }
-      .muted { color: #999; }
-      a { color: #8ab4f8; }
-    }
-    </style>
+    <link rel="stylesheet" href="/style.css">
     </head>
     <body>
     <h1>ghskills</h1>
@@ -53,6 +35,7 @@ pub fn ghskills.base_url(host: str, forwarded_proto: str) -> str {
     <pre>{{base}}&lt;owner&gt;/&lt;repo&gt;</pre>
     <p>That's the default branch. For another branch, or a tag, add its name:</p>
     <pre>{{base}}&lt;owner&gt;/&lt;repo&gt;/&lt;branch or tag&gt;</pre>
+    <p><strong>Open a repository's URL in a browser</strong> to see its skills, and these instructions filled in for it: try <a href="{{base}}anomalyco/blood">anomalyco/blood</a> or <a href="{{base}}jamesward/skills">jamesward/skills</a>.</p>
     <p>The examples below add <a href="https://github.com/jamesward/skills">jamesward/skills</a>, under the name <code>jamesward-skills</code>. Put your own repository and name in their place, and add the server once for each repository you want.</p>
 
     <h2>Before you start</h2>
@@ -65,32 +48,7 @@ pub fn ghskills.base_url(host: str, forwarded_proto: str) -> str {
     <li>A skill that breaks the rules, such as one with no description, is left out, and the others are served.</li>
     </ul>
 
-    <h2>Claude Code</h2>
-    <p>Needs v2.1.331 or later. Add the server:</p>
-    <pre>claude mcp add --transport http jamesward-skills {{base}}jamesward/skills</pre>
-    <p>Then ask for something a skill covers, or run one by name:</p>
-    <pre>/jamesward-skills:zen-of-james</pre>
-    <p class="muted"><a href="https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers">MCP skills</a> are on for Pro, Max and Ultra plans and API keys. Team and Enterprise organizations have to turn them on (until 21 January 2027, when they're on by default). They don't work in <code>claude -p</code>, GitHub Actions or the Agent SDK. Claude Code shows up to 100 skills from a server.</p>
-
-    <h2>Claude</h2>
-    <p>On the web and in the desktop and mobile apps, skills come from connectors. In <a href="https://claude.ai/customize/connectors">Connectors</a>, add a custom connector with this URL, and no sign-in:</p>
-    <pre>{{base}}jamesward/skills</pre>
-    <p class="muted">Claude connects from Anthropic's servers, so the URL has to be reachable from the internet. On Team and Enterprise plans, the organization turns skills on. See <a href="https://claude.com/docs/connectors/building/skills">where skills load</a>.</p>
-
-    <h2>VS Code</h2>
-    <p>Skills from MCP servers are <a href="https://code.visualstudio.com/docs/agent-customization/agent-skills">experimental</a>, and need a Copilot session, not a Local one. Turn on the <code>chat.agentHost.mcpSkills.enabled</code> setting, and add the server to <code>.mcp.json</code> in your workspace:</p>
-    <pre>{{vscode}}</pre>
-    <p>Start a new session, then type <code>/</code> and pick a skill, such as <code>/jamesward-skills:zen-of-james</code>. VS Code asks before it loads a server's skills.</p>
-
-    <h2>Kiro CLI</h2>
-    <p>Needs <a href="https://kiro.dev/changelog/cli/3-7/">3.7</a> or later. Add the server:</p>
-    <pre>kiro-cli mcp add --name jamesward-skills --url {{base}}jamesward/skills</pre>
-    <p class="muted">Its skills join your local ones, as <code>mcp/jamesward-skills::zen-of-james</code>. Kiro asks before it loads one.</p>
-
-    <h2>opencode</h2>
-    <p>Needs a recent <a href="https://opencode.ai/">opencode</a> v2 (the <code>@opencode/cli</code> package): 2.6.7 works, and 2.4.6 and earlier had skills over MCP turned off. Add the server, from your project's directory:</p>
-    <pre>opencode mcp add jamesward-skills --url {{base}}jamesward/skills</pre>
-    <p class="muted">Its skills are listed as <code>jamesward-skills:zen-of-james</code>, and load without asking you first. The <a href="https://opencode.ai/docs/skills/">docs</a> have a rule that makes opencode ask.</p>
+    {{setup}}
 
     <h2>If no skills show up</h2>
     <p>Check that the repository is public and has <code>skills/&lt;name&gt;/SKILL.md</code> files. The server answers <code>404</code>, with the reason, for a repository, branch or tag that it can't find or that has no skills.</p>
@@ -108,12 +66,11 @@ pub struct ghskills.HomePage {
     base: html.Url
     /// How often a branch is checked.
     refresh: str
-    /// The `.mcp.json` for VS Code.
-    vscode: str
+    setup: ghskills.Setup
 }
 
 /// `5 minutes`, or in seconds when it isn't whole minutes.
-priv fn ghskills.interval(ms: u64) -> str {
+pub fn ghskills.interval(ms: u64) -> str {
     let s = ms / 1000
     if s == 60 { "minute" } else if s >= 60 && s % 60 == 0 { "${s / 60} minutes" } else { "${s} seconds" }
 }
@@ -121,6 +78,10 @@ priv fn ghskills.interval(ms: u64) -> str {
 /// The page, for a server at `base` (as `ghskills.base_url` gives it).
 pub fn ghskills.home_page(base: str, refresh_ms: u64) -> str {
     let url = html.Url.parse(base) ?? return ""
-    let vscode = "{\n  \"mcpServers\": {\n    \"jamesward-skills\": {\n      \"type\": \"http\",\n      \"url\": \"${base}jamesward/skills\"\n    }\n  }\n}"
-    html.render_page(ghskills.HomePage { base: url, refresh: ghskills.interval(refresh_ms), vscode }).into_str()
+    let example = ghskills.Target { owner: "jamesward", repo: "skills" }
+    html.render_page(ghskills.HomePage {
+        base: url,
+        refresh: ghskills.interval(refresh_ms),
+        setup: ghskills.setup_for(base, example, "zen-of-james"),
+    }).into_str()
 }

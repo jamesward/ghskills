@@ -207,7 +207,7 @@ test "server: a repository's skills at its path, over HTTP" {
             let listener = mcp.listen_local(0)?
             defer std.sys.Net.close_quiet(move listener)
             let port = std.sys.Net.local_port(listener)?
-            let (seen, missing, cached, over, bad, health, home) = scope {
+            let (seen, missing, cached, over, bad, health, home, pages) = scope {
                 let server = fork { mcp.serve_http_with(ghskills.server(), ghskills.http_config(), .None, listener) }
                 defer std.tasks.Task.cancel(move server)
                 let seen = provide { mcp.InputHandler.None, http.TlsNone, http.DnsLookup } { try session(port) }
@@ -218,7 +218,19 @@ test "server: a repository's skills at its path, over HTTP" {
                 let bad = post(port, "/.env/x")?
                 let health = http_text(port, "GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")?
                 let home = http_text(port, "GET / HTTP/1.1\r\nHost: skills.example\r\nConnection: close\r\n\r\n")?
-                (seen, missing, cached, over, bad, health, home)
+                let pages: Vec<str> = []
+                for (path, accept) in [
+                    ("/acme/tools", "text/html,application/xhtml+xml,*/*;q=0.8"),
+                    ("/acme/tools/feature/x", "text/html"),
+                    ("/acme/missing", "text/html"),
+                    ("/acme/fifth", "text/html"),
+                    ("/.env/x", "text/html"),
+                    ("/acme/tools", "text/event-stream"),
+                    ("/style.css", "text/css"),
+                ] {
+                    pages.push(http_text(port, "GET ${path} HTTP/1.1\r\nHost: skills.example\r\nX-Forwarded-For: 9.9.9.9\r\nAccept: ${accept}\r\nConnection: close\r\n\r\n")?)
+                }
+                (seen, missing, cached, over, bad, health, home, pages)
             }
             let lines = seen?
             assert lines.len() == 4
@@ -236,7 +248,26 @@ test "server: a repository's skills at its path, over HTTP" {
             assert home.starts_with("HTTP/1.1 200")
             assert home.contains("Content-Security-Policy: default-src 'none'")
             assert home.contains("claude mcp add --transport http jamesward-skills https://skills.example/jamesward/skills<")
+            assert home.contains("jamesward-skills https://skills.example/jamesward/skills/BRANCH_OR_TAG<")
             assert home.contains("every 5 minutes.")
+            // A browser's GET of the same paths: the repository's own page.
+            assert pages[0].starts_with("HTTP/1.1 200")
+            assert pages[0].contains("Vary: Accept")
+            assert pages[0].contains("<strong>hello</strong>: acme/tools at c1")
+            assert pages[0].contains("claude mcp add --transport http acme-tools https://skills.example/acme/tools<")
+            assert pages[0].contains("claude mcp add --transport http acme-tools https://skills.example/acme/tools/BRANCH_OR_TAG<")
+            assert pages[0].contains("/acme-tools:hello<")
+            assert pages[1].starts_with("HTTP/1.1 200")
+            assert pages[1].contains("acme-tools-feature-x https://skills.example/acme/tools/feature/x<")
+            assert !pages[1].contains("BRANCH_OR_TAG")
+            assert pages[2].starts_with("HTTP/1.1 404")
+            assert pages[2].contains("no such public repository")
+            assert pages[3].starts_with("HTTP/1.1 429")
+            assert pages[4].starts_with("HTTP/1.1 404")
+            // An MCP client's GET is still MCP's.
+            assert !pages[5].starts_with("HTTP/1.1 200")
+            assert !pages[5].contains("<html")
+            assert pages[6].contains("text/css")
             // What a request logs carries its id.
             let fetched = for line in text(dir, "log").lines() {
                 if line.contains("Repository fetched") && line.contains("acme/third") { break line.clone() }
@@ -255,4 +286,18 @@ test "home: the page's URL comes from a plain host name" {
         assert ghskills.base_url(bad, "") == "https://ghskills.jamesward.dev/"
     }
     assert ghskills.home_page("https://example.com/", 90000).contains("every 90 seconds.")
+}
+
+test "pages: a ref can't put a command, markup or JSON into the instructions" {
+    let t = ghskills.Target { owner: "a", repo: "b.c", ref: "x$(id)`w`;\"&<b>'é/v1.0" }
+    assert ghskills.ref_ok(t.ref)
+    assert t.path() == "a/b.c/x%24%28id%29%60w%60%3B%22%26%3Cb%3E%27%C3%A9/v1.0"
+    assert ghskills.target_of("/${t.path()}")? == t
+    let s = ghskills.setup_for("https://x.dev/", t, "hello")
+    assert s.name == "a-b-c-x--id--w-----b-----v1-0"
+    let _ = std.json.Value.parse(s.vscode)?
+    let page = ghskills.repo_page("https://x.dev/", t, ghskills.Served { skills: [], commit: "0123456789", kind: .Tag }, 300_000)
+    assert !page.contains("$(id)`w`;\"")
+    assert !page.contains("<b>")
+    assert page.contains("<code>0123456</code>")
 }

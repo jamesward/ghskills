@@ -21,6 +21,26 @@ pub fn ghskills.Target.show(t: ghskills.Target) -> str {
     if t.ref.is_empty() { "${t.owner}/${t.repo}" } else { "${t.owner}/${t.repo}@${t.ref}" }
 }
 
+/// The target's path on this server, without the leading slash. A branch may be named
+/// `$(reboot)`, and this ends up in commands people paste into a shell, so all of the ref but
+/// letters, digits, `-`, `.`, `_` and `/` is percent-encoded.
+pub fn ghskills.Target.path(t: ghskills.Target) -> str {
+    if t.ref.is_empty() { return "${t.owner}/${t.repo}" }
+    let out = "${t.owner}/${t.repo}/"
+    for i in 0..t.ref.len() {
+        let b = t.ref.byte(i)
+        if ghskills.alnum(b) || b == '-' || b == '.' || b == '_' || b == '/' {
+            out = "${out}${t.ref[i..i + 1]}"
+        } else {
+            let (high, low) = ((b / 16).to_u64(), (b % 16).to_u64())
+            out = "${out}%${HEX[high..high + 1]}${HEX[low..low + 1]}"
+        }
+    }
+    out
+}
+
+priv const HEX: str = "0123456789ABCDEF"
+
 /// The name of the target's directory in the disk cache.
 pub fn ghskills.Target.key(t: ghskills.Target) -> str {
     std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(t.show())))
