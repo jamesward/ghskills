@@ -79,7 +79,7 @@ pub layer ghskills.Git.Http(config: ghskills.GitConfig): ghskills.Git needs { gi
             let to = "${out}/skills/${f.path}"
             let slash = to.rfind("/") ?? 0
             std.sys.Fs.make_dir_all(to[0..slash].clone())?
-            std.sys.Fs.write(to, f.data.clone())?
+            std.sys.Fs.write(to, f.data)?
         }
     }
 }
