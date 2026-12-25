@@ -1,0 +1,96 @@
+/// The HTTP side: the server for each repository's path, `GET /health`, the page at `/`, and
+/// the request log.
+namespace ghskills
+
+/// The status a client gets for `e`, and its extra headers.
+priv fn ghskills.refusal_of(e: ghskills.StoreError) -> mcp.Refusal {
+    let (status, headers) = match e {
+        .Git { error: .NotFound { .. } | .NoSkills { .. } } => (404u16, ""),
+        .Git { error: .TooLarge { .. } } => (422u16, ""),
+        .Git { error: .Failed { .. } } => (502u16, "Retry-After: 10\r\n"),
+        .OverBudget { retry_s } => (429u16, "Retry-After: ${retry_s}\r\n"),
+        .Busy => (503u16, "Retry-After: 5\r\n"),
+        .Disk { .. } => (500u16, ""),
+    }
+    mcp.Refusal { status, message: e.message(), headers }
+}
+
+/// The skills of the repository a request's path names.
+pub layer ghskills.Repositories(refresh_ms: u64): mcp.Servers needs { ghskills.Store } {
+    fn server(base: mcp.Server, req: mcp.ServerRequest) -> mcp.Server fails { mcp.Refusal } {
+        let t = ghskills.target_of(req.path) catch { ghskills.BadPath { message } => fail mcp.Refusal { status: 404, message } }
+        let who = ghskills.Caller { client: ghskills.client_of(req.header("x-forwarded-for")), request_id: req.header("x-request-id") ?? "" }
+        let found = ghskills.Store.find(t, who) catch { e => fail ghskills.refusal_of(e) }
+        mcp.Server {
+            instructions: "The Agent Skills of the GitHub repository ${t.show()}, from commit ${found.commit}.",
+            skills: found.skills,
+            ttl_ms: refresh_ms,
+            cache_scope: "public",
+            ..base.clone()
+        }
+    }
+}
+
+@derive(std.Json)
+pub struct ghskills.Health {
+    pub status: str
+    pub version: str
+    pub repositoriesInMemory: u64
+    pub repositoriesOnDisk: u64
+    pub diskBytes: u64
+}
+
+@derive(http.Api)
+pub service ghskills.Site {
+    @http.get(path: "/health")
+    fn health() -> http.Response
+
+    @http.get(path: "/")
+    fn home() -> http.Response
+}
+
+pub layer ghskills.Site.Live: ghskills.Site needs { ghskills.Store } {
+    fn health() -> http.Response {
+        let s = ghskills.Store.stats()
+        let h = ghskills.Health { status: "ok", version: ghskills.VERSION, repositoriesInMemory: s.in_memory, repositoriesOnDisk: s.on_disk, diskBytes: s.disk_bytes }
+        http.Response { status: 200u16, content_type: "application/json", headers: "", body: http.Body.Text(std.json.encode(h)) }
+    }
+    fn home() -> http.Response {
+        http.Response { status: 200u16, content_type: "text/plain; charset=utf-8", headers: "Cache-Control: public, max-age=300\r\nX-Content-Type-Options: nosniff\r\n", body: http.Body.Text(HOME) }
+    }
+}
+
+priv const HOME: str = "ghskills: the Agent Skills of any public GitHub repository, over MCP.\n\nAdd an MCP server (Streamable HTTP, no sign-in) whose URL is this host and:\n\n  /<owner>/<repo>            the skills/ directory of the default branch\n  /<owner>/<repo>/<ref>      of a branch or a tag\n\nFor example /jamesward/skills. Skills are served through the MCP Skills extension\n(io.modelcontextprotocol/skills), as skill://<owner>/<repo>/<skill>/SKILL.md.\n\nhttps://github.com/jamesward/ghskills\n"
+
+/// The program's routes beside MCP's, on each reactor thread.
+pub layer ghskills.Routes: mcp.Routes needs { ghskills.Store, mcp.Servers, std.Log, mcp.Features, mcp.TokenVerifier, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    fn serve(r: mcp.Reactor) {
+        provide { ghskills.Site.Live, ghskills.Site.App, http.Exchange.FromApp, ghskills.RequestLog, http.WorkerHandler.None } { mcp.serve_reactor_for(r) }
+    }
+}
+
+/// A log line for each request, MCP's included, as its head arrives.
+pub layer ghskills.RequestLog: http.Exchange needs { http.Exchange, std.Log } {
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let path = std.text.from_utf8_lossy(req.path())
+        // Probed every minute: not logged.
+        if path != "/health" {
+            std.Log.log(.Info, "ghskills.http", "Request received", [
+                .Str("request_id", ghskills.header_or_dash(req, "x-request-id")),
+                .Str("http_method", if req.method() is .Post { "POST" } else if req.method() is .Get { "GET" } else { "OTHER" }),
+                .Str("path", path),
+                .Str("client_ip", ghskills.client_of(req.header("x-forwarded-for"))),
+                .Str("user_agent", ghskills.header_or_dash(req, "user-agent")),
+                .Str("mcp_method", ghskills.header_or_dash(req, "mcp-method")),
+                .Str("mcp_name", ghskills.header_or_dash(req, "mcp-name")),
+                .Str("mcp_protocol_version", ghskills.header_or_dash(req, "mcp-protocol-version")),
+            ])
+        }
+        http.Exchange.check_head(meta, req)
+    }
+    ..
+}
+
+priv fn ghskills.header_or_dash(req: http.Request, name: str) -> str { ghskills.or_dash(req.header(name) ?? "") }
+
+pub fn ghskills.or_dash(s: str) -> str { if s.is_empty() { "-" } else { s.clone() } }

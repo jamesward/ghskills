@@ -1,0 +1,60 @@
+namespace ghskills
+
+/// `Target.show`, or why the path is refused.
+priv fn read(path: str) -> str {
+    try { ghskills.target_of(path)?.show() } catch { ghskills.BadPath { message } => "refused: ${message}" }
+}
+
+test "target: the repository, and the branch or tag" {
+    assert read("/jamesward/skills") == "jamesward/skills"
+    assert read("/JamesWard/Skills.git") == "jamesward/skills"
+    assert read("/jamesward/skills/") == "jamesward/skills"
+    assert read("/jamesward/skills/v1.2.3") == "jamesward/skills@v1.2.3"
+    assert read("/jamesward/skills/feature/X") == "jamesward/skills@feature/X"
+    assert read("/jamesward/pklgha/pklgha%401.0.0") == "jamesward/pklgha@pklgha@1.0.0"
+}
+
+test "target: what isn't a GitHub name, or could be read as an option or a path, is refused" {
+    for path in ["/", "/jamesward", "/.git/config", "/-o/x", "/a b/x", "/a/..", "/a/%2e%2e", "/a/b;c", "/a//x"] {
+        assert read(path).starts_with("refused")
+    }
+    for ref in ["--upload-pack=x", "a..b", "a//b", "a b", "a:b", "*", "a~1", "x.lock", ".x", "a%00b", "a%0ab", "@", "a@%7Bu%7D"] {
+        assert read("/a/b/${ref}").starts_with("refused")
+    }
+    assert read("/a/b/%zz").starts_with("refused")
+}
+
+test "target: each target has its own cache directory" {
+    let a = ghskills.target_of("/a/b")?.key()
+    assert a.len() == 64
+    assert a == ghskills.target_of("/A/B")?.key()
+    assert a != ghskills.target_of("/a/b/main")?.key()
+    assert ghskills.target_of("/a/b/x")?.key() != ghskills.target_of("/a/b/X")?.key()
+}
+
+test "budget: a client's fetches in a window, apart from other clients'" {
+    let b = ghskills.Budget { fetches: 2, window_ms: 10_000 }
+    let spent = ghskills.Spent {}
+    assert ghskills.spend(b, mut spent, "x", 1_000) == .None
+    assert ghskills.spend(b, mut spent, "x", 2_000) == .None
+    assert ghskills.spend(b, mut spent, "x", 3_000) == .Some(9)
+    assert ghskills.spend(b, mut spent, "y", 3_000) == .None
+    assert ghskills.spend(b, mut spent, "x", 11_000) == .None
+    assert ghskills.client_of(.Some("6.6.6.6, 1.2.3.4")) == "1.2.3.4"
+    assert ghskills.client_of(.None) == "direct"
+}
+
+test "loader: a skill that can't be served is left out, and a directory's name gives way to the skill's" {
+    let t = ghskills.target_of("/acme/tools")?
+    let got = ghskills.load_files(t, [
+        mcp.AssetFile { path: "README.md", content: std.bytes.of_str("hi") },
+        mcp.AssetFile { path: "good/SKILL.md", content: std.bytes.of_str("---\nname: good\ndescription: Good\n---\n") },
+        mcp.AssetFile { path: "good/scripts/a.sh", content: std.bytes.of_str("echo") },
+        mcp.AssetFile { path: "team/Other Dir/SKILL.md", content: std.bytes.of_str("---\nname: other\ndescription: Other\n---\n") },
+        mcp.AssetFile { path: "bad/SKILL.md", content: std.bytes.of_str("no frontmatter") },
+    ])
+    assert std.text.join(got.skills.map { s => s.uri() }, " ") == "skill://acme/tools/good/SKILL.md skill://acme/tools/team/other/SKILL.md"
+    assert got.skills[0].files.len() == 2
+    assert got.skipped.len() == 1
+    assert got.skipped[0].contains("skills/bad")
+}

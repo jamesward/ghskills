@@ -1,0 +1,197 @@
+/// Reading GitHub with the `git` command: which commit a branch or tag is at, and a shallow,
+/// sparse checkout of its `skills/` directory. Only public repositories: no credentials are
+/// used, and git never asks for any.
+namespace ghskills
+
+/// What a ref is. A tag's skills are kept as they are; a branch's are refreshed.
+@derive(Copy, std.Eq, std.Show, std.Json)
+pub enum ghskills.RefKind {
+    Branch
+    Tag
+}
+
+/// Where a target points now.
+@derive(std.Eq)
+pub struct ghskills.Resolved {
+    pub commit: str
+    pub kind: ghskills.RefKind
+}
+
+/// Why a repository's skills can't be read.
+@derive(std.Eq, std.Show)
+pub enum ghskills.GitError {
+    /// No such public repository, or no such branch or tag in it.
+    NotFound { what: str }
+    /// The repository has no `skills/` directory, or no skill in it that can be served.
+    NoSkills { what: str }
+    TooLarge { what: str }
+    /// GitHub couldn't be reached, or git failed.
+    Failed { reason: str }
+}
+
+pub fn ghskills.GitError.message(e: ghskills.GitError) -> str {
+    match e {
+        .NotFound { what } => "${what}: no such public repository, branch or tag on GitHub",
+        .NoSkills { what } => "${what}: no Agent Skills in a skills/ directory",
+        .TooLarge { what } => "${what}: the skills/ directory is too large to serve",
+        .Failed { reason } => "GitHub can't be read: ${reason}",
+    }
+}
+
+pub struct ghskills.GitConfig {
+    /// What `owner/repo.git` is appended to.
+    pub base: str = "https://github.com/"
+    /// How long one git command may take.
+    pub timeout_ms: u64 = 60_000
+    /// The most files, and bytes, a `skills/` directory may hold.
+    pub max_files: u64 = 5_000
+    pub max_bytes: u64 = 33_554_432
+}
+
+pub shareable service ghskills.Git {
+    /// The commit `t` is at. Of a branch and a tag with the same name, the branch.
+    fn resolve(t: ghskills.Target) -> ghskills.Resolved from {} fails { ghskills.GitError };
+    /// Writes the regular files under `t`'s `skills/` to `out` (made new), through a sparse
+    /// clone at `work`, which is removed. Answers the commit they are from.
+    fn export(t: ghskills.Target, work: str, out: str) -> str from {} fails { ghskills.GitError, std.sys.IoError };
+}
+
+/// Runs git under `sh`, which caps the size of any file it writes (so also of a download: a
+/// fetch writes one pack). The unit is 512 or 1024 bytes, depending on the shell. Arguments are
+/// passed as they are, never through the shell's parsing.
+priv const RUN_GIT: str = "ulimit -f \"$1\"; shift; export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_LFS_SKIP_SMUDGE=1 LC_ALL=C; unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; exec git \"$@\""
+
+/// The settings of every git command: no credentials, hooks or background upkeep, and symbolic
+/// links written as plain files, so that no path in a checkout can lead out of it.
+priv const GIT_SETTINGS: Vec<str> = ["credential.helper=", "core.hooksPath=/dev/null", "core.symlinks=false", "gc.auto=0", "maintenance.auto=false", "advice.detachedHead=false"]
+
+/// The `git` program.
+pub layer ghskills.Git.Cli(config: ghskills.GitConfig): ghskills.Git needs { std.sys.Process, std.sys.Fs } {
+    fn resolve(t: ghskills.Target) -> ghskills.Resolved fails { ghskills.GitError } {
+        let args: Vec<str> = ["ls-remote", "--", ghskills.repo_url(config, t)]
+        if t.ref.is_empty() { args.push("HEAD") } else {
+            args.push("refs/heads/${t.ref}")
+            args.push("refs/tags/${t.ref}")
+        }
+        let listed = ghskills.git(config, t, "", args)?
+        ghskills.pick_ref(listed, t.ref) ?? fail ghskills.GitError.NotFound { what: t.show() }
+    }
+
+    fn export(t: ghskills.Target, work: str, out: str) -> str fails { ghskills.GitError, std.sys.IoError } {
+        defer ghskills.remove_quietly(work)
+        // Trees alone at first, then only the blobs under skills/.
+        let clone: Vec<str> = ["clone", "--quiet", "--depth", "1", "--filter=blob:none", "--no-checkout", "--no-tags", "--single-branch"]
+        if !t.ref.is_empty() {
+            clone.push("--branch")
+            clone.push(t.ref.clone())
+        }
+        clone.push("--")
+        clone.push(ghskills.repo_url(config, t))
+        clone.push(work.clone())
+        let _ = ghskills.git(config, t, "", clone)?
+        let commit = ghskills.git(config, t, work, ["rev-parse", "HEAD"])?.trim()
+        let files = ghskills.tree_files(ghskills.git(config, t, work, ["ls-tree", "-r", "-z", "HEAD", "--", "skills/"])?)
+        if files.is_empty() { fail ghskills.GitError.NoSkills { what: t.show() } }
+        if files.len() > config.max_files { fail ghskills.GitError.TooLarge { what: t.show() } }
+        let _ = ghskills.git(config, t, work, ["sparse-checkout", "set", "--no-cone", "/skills/"])?
+        let _ = ghskills.git(config, t, work, ["checkout", "--quiet", "HEAD"])?
+        let total: u64 = 0
+        for f in files {
+            let from = "${work}/${f}"
+            // Not every listed file is written: a name this file system can't hold, say.
+            if !std.sys.Fs.exists(from)? { continue }
+            total += std.sys.Fs.stat(from)?.len
+            if total > config.max_bytes { fail ghskills.GitError.TooLarge { what: t.show() } }
+            let to = "${out}/${f}"
+            let slash = to.rfind("/") ?? 0
+            std.sys.Fs.make_dir_all(to[0..slash].clone())?
+            std.sys.Fs.rename(from, to)?
+        }
+        commit
+    }
+}
+
+priv fn ghskills.repo_url(config: ghskills.GitConfig, t: ghskills.Target) -> str { "${config.base}${t.owner}/${t.repo}.git" }
+
+/// Removes the tree at `path`; what can't be removed is left for the next start.
+pub fn ghskills.remove_quietly(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove_tree(path) catch { std.sys.IoError { .. } => return }
+}
+
+/// Runs one git command in `dir` (`""` for none) and answers what it printed.
+priv fn ghskills.git(config: ghskills.GitConfig, t: ghskills.Target, dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { ghskills.GitError } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", RUN_GIT, "sh", "${config.max_bytes / 512 + 1}"]
+    if !dir.is_empty() {
+        cmd.args.push("-C")
+        cmd.args.push(dir.clone())
+    }
+    for s in GIT_SETTINGS {
+        cmd.args.push("-c")
+        cmd.args.push(s.clone())
+    }
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.timeout_ns = config.timeout_ms * 1_000_000
+    let ran = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => fail ghskills.GitError.Failed { reason: if kind is .TimedOut { "git took too long" } else { "git didn't run" } },
+    }
+    if ran.status is .Code { code: 0 } { return ran.stdout }
+    // The shell's answers when there's no git to run.
+    if ran.status is .Code { code: 126 | 127 } { fail ghskills.GitError.Failed { reason: "git isn't installed" } }
+    fail ghskills.git_failure(t, ran.stderr)
+}
+
+/// What git's error output means.
+pub fn ghskills.git_failure(t: ghskills.Target, stderr: str) -> ghskills.GitError {
+    // GitHub asks for a sign-in for a repository that is missing or private.
+    if stderr.contains("could not read Username") || stderr.contains("Authentication failed") || stderr.contains("Repository not found") || ghskills.lost_ref(stderr) {
+        return ghskills.GitError.NotFound { what: t.show() }
+    }
+    if stderr.contains("File too large") || stderr.contains("File size limit") || stderr.contains("signal 25") {
+        return ghskills.GitError.TooLarge { what: t.show() }
+    }
+    let last = "git failed"
+    for line in stderr.lines() {
+        if !line.trim().is_empty() { last = line.trim() }
+    }
+    ghskills.GitError.Failed { reason: last }
+}
+
+/// Whether git says that the repository, or the branch or tag to clone, isn't there.
+priv fn ghskills.lost_ref(stderr: str) -> bool {
+    for line in stderr.lines() {
+        if line.starts_with("fatal: ") && line.trim().ends_with(" not found") || line.starts_with("fatal: Remote branch ") { return true }
+    }
+    false
+}
+
+/// The version of the `git` command, which this server can't do without.
+pub fn ghskills.git_version(config: ghskills.GitConfig) -> str needs { std.sys.Process } fails { ghskills.GitError } {
+    ghskills.git(config, ghskills.Target { owner: "", repo: "" }, "", ["--version"])?.trim()
+}
+
+/// The commit of `ref` (`""` for `HEAD`) in `git ls-remote`'s output.
+pub fn ghskills.pick_ref(listed: str, ref: str) -> Option<ghskills.Resolved> {
+    let branch = if ref.is_empty() { "HEAD" } else { "refs/heads/${ref}" }
+    let tag: Option<ghskills.Resolved> = .None
+    for line in listed.lines() {
+        let tab = (try line.find("\t")).ok() ?? continue
+        let commit = line[0..tab].clone()
+        // A pattern also lists refs that end in it, so the whole name is compared.
+        let name = line[tab + 1..line.len()].trim()
+        if name == branch { return .Some(ghskills.Resolved { commit, kind: .Branch }) }
+        if name == "refs/tags/${ref}" { tag = .Some(ghskills.Resolved { commit, kind: .Tag }) }
+    }
+    tag
+}
+
+/// The regular files in `git ls-tree -r -z`'s output: no symbolic links or submodules.
+pub fn ghskills.tree_files(listed: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in listed.split("\0") {
+        let tab = (try entry.find("\t")).ok() ?? continue
+        if !entry.starts_with("100") { continue }
+        out.push(entry[tab + 1..entry.len()].clone())
+    }
+    out
+}

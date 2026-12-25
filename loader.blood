@@ -1,0 +1,76 @@
+/// Turning a directory of files into the skills that can be served from it.
+namespace ghskills
+
+/// What a `skills/` directory holds.
+pub struct ghskills.Loaded {
+    pub skills: Vec<mcp.Skill>
+    /// Why each skill that isn't served can't be.
+    pub skipped: Vec<str>
+    /// The size of the served files.
+    pub bytes: u64
+}
+
+/// Loads the skills in directory `dir` for `t`: each directory with a `SKILL.md` is one, served
+/// as `skill://owner/repo/<path>`. The repositories aren't ours, so a skill that breaks the
+/// rules is left out rather than failing the others.
+pub fn ghskills.load_dir(t: ghskills.Target, dir: str) -> ghskills.Loaded needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<mcp.AssetFile> = []
+    for e in std.fs_ops.walk_dir(dir)? {
+        if e.is_dir { continue }
+        let content = std.sys.Fs.read(e.path)?
+        files.push(mcp.AssetFile { path: e.path[dir.len() + 1..e.path.len()].clone(), content })
+    }
+    ghskills.load_files(t, files)
+}
+
+/// `load_dir`, for files already read, with paths from `skills/`.
+pub fn ghskills.load_files(t: ghskills.Target, files: Vec<mcp.AssetFile>) -> ghskills.Loaded {
+    let roots: Vec<str> = []
+    let out = ghskills.Loaded { skills: [], skipped: [], bytes: 0 }
+    for f in files {
+        if f.path == "SKILL.md" { out.skipped.push("skills/SKILL.md: a skill needs a directory of its own") }
+        if f.path.ends_with("/SKILL.md") { roots.push(f.path[0..f.path.len() - "/SKILL.md".len()].clone()) }
+    }
+    roots.sort()
+    let seen: Set<str> = Set.new()
+    for root in roots {
+        let mine: Vec<mcp.SkillFile> = []
+        let manifest = ""
+        let size: u64 = 0
+        for f in files {
+            if !f.path.starts_with("${root}/") { continue }
+            let path = f.path[root.len() + 1..f.path.len()].clone()
+            if path == "SKILL.md" { manifest = std.text.from_utf8_lossy(f.content) }
+            size += f.content.len()
+            mine.push(mcp.SkillFile { path, content: f.content.clone() })
+        }
+        let uri = "skill://${t.owner}/${t.repo}/${ghskills.named_root(root, manifest)}"
+        if !seen.insert(uri.clone()) {
+            out.skipped.push("skills/${root}: another skill is served as ${uri}")
+            continue
+        }
+        let checked = try mcp.skill(uri, mine)
+        match checked {
+            .Ok(s) => {
+                out.skills.push(s)
+                out.bytes += size
+            },
+            .Err(e) => out.skipped.push("skills/${root}: ${e.message}"),
+        }
+    }
+    out
+}
+
+/// `root` with its last segment replaced by the name in the skill's frontmatter: a skill's URI
+/// must end in its name, and some repositories name the directory otherwise.
+priv fn ghskills.named_root(root: str, manifest: str) -> str {
+    let frontmatter = (try mcp.skill_frontmatter(manifest)).ok() ?? return root.clone()
+    let value = (try std.json.Value.parse(frontmatter)).ok() ?? return root.clone()
+    let name = (value.get_view("name") ?? std.json.Value.Null).as_str() ?? return root.clone()
+    if (try mcp.check_skill_name(name)).is_err() { return root.clone() }
+    let slash = (try root.rfind("/")).ok()
+    match slash {
+        .Some(at) => "${root[0..at]}/${name}",
+        .None => name,
+    }
+}

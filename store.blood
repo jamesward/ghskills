@@ -1,0 +1,504 @@
+/// The skills of every repository asked for, cached at two levels. Memory holds the parsed
+/// skills. The disk holds a snapshot of each target's `skills/` files, so that a restart, or a
+/// repository dropped from memory, needs no clone.
+///
+/// A branch (the default one included) is checked every `refresh_ms` while it's in use:
+/// `refresh_due` finds its commit, and clones again only if it moved. One not used for a while
+/// is checked when it's next asked for. A tag is never checked again. When GitHub can't be
+/// read, the skills already here are served.
+namespace ghskills
+
+pub struct ghskills.StoreConfig {
+    /// The cache's directory. Everything in its `repos/` and `work/` is this program's, and one
+    /// process at a time may use it.
+    pub dir: str
+    /// How often a branch is checked for new commits.
+    pub refresh_ms: u64 = 300_000
+    /// How long after its last request a branch is still checked in the background.
+    pub keep_ms: u64 = 3_600_000
+    /// How long a repository that isn't there, or has no skills, isn't looked for again.
+    pub missing_ms: u64 = 60_000
+    /// How long after another failure.
+    pub failed_ms: u64 = 10_000
+    /// The most bytes of skills in memory and on disk. Past it, the least recently used go.
+    pub memory_bytes: u64 = 134_217_728
+    pub disk_bytes: u64 = 1_073_741_824
+    /// The most requests that may be waiting for GitHub or the disk at once. The rest of the
+    /// server's workers answer what is in memory.
+    pub max_waiting: u64 = 8
+    /// How long a request waits for another one that is loading the same target.
+    pub wait_ms: u64 = 120_000
+    /// The repositories one client may have fetched per window (see `ghskills.Budget`).
+    pub budget: ghskills.Budget = ghskills.Budget {}
+}
+
+/// Who asks, for the budget and the log.
+pub struct ghskills.Caller {
+    pub client: str = ""
+    pub request_id: str = ""
+}
+
+/// Why a target's skills can't be served now.
+@derive(std.Eq)
+pub enum ghskills.StoreError {
+    Git { error: ghskills.GitError }
+    /// The client had too many new repositories fetched.
+    OverBudget { retry_s: u64 }
+    /// Too many requests are waiting for GitHub.
+    Busy
+    /// The disk cache failed.
+    Disk { reason: str }
+}
+
+/// A target's skills, and the commit they are from.
+pub struct ghskills.Served {
+    pub skills: Vec<mcp.Skill>
+    pub commit: str
+    pub kind: ghskills.RefKind
+}
+
+/// Counts for `/health`.
+@derive(Copy)
+pub struct ghskills.StoreStats {
+    pub in_memory: u64
+    pub on_disk: u64
+    pub disk_bytes: u64
+}
+
+pub shareable service ghskills.Store {
+    fn find(t: ghskills.Target, who: ghskills.Caller) -> ghskills.Served from {} fails { ghskills.StoreError };
+    /// Checks the branches that are due. Answers how many were checked.
+    fn refresh_due() -> u64;
+    fn stats() -> ghskills.StoreStats;
+}
+
+/// The record beside a snapshot's files, in `snapshot.json`.
+@derive(std.Json)
+priv struct Snapshot {
+    owner: str
+    repo: str
+    ref: str
+    kind: ghskills.RefKind
+    commit: str
+    /// When GitHub last said `commit` is current (wall ms).
+    checked_at: u64
+    /// How many files, and bytes, are beside it.
+    files: u64
+    bytes: u64
+}
+
+/// A target in memory.
+priv struct Entry {
+    target: ghskills.Target
+    /// `None` until loaded.
+    commit: Option<str> = .None
+    kind: ghskills.RefKind = .Branch
+    skills: Vec<mcp.Skill> = []
+    bytes: u64 = 0
+    checked_at: u64 = 0
+    used_at: u64 = 0
+    /// Someone is loading or refreshing it: nobody else may, and its files stay.
+    busy: bool = false
+    /// The last failure, and until when it stands.
+    error: Option<ghskills.StoreError> = .None
+    retry_at: u64 = 0
+}
+
+/// A snapshot on disk, by `Target.key`.
+@derive(Copy)
+priv struct OnDisk {
+    bytes: u64
+    used_at: u64
+}
+
+priv struct State {
+    entries: Map<str, Entry> = Map.new()
+    disk: Map<str, OnDisk> = Map.new()
+    spent: ghskills.Spent = ghskills.Spent {}
+    /// Requests waiting for GitHub or the disk.
+    waiting: u64 = 0
+    /// Names the next directory in `work/`.
+    next_work: u64 = 0
+}
+
+/// What a request does next.
+priv enum Plan {
+    Use { served: ghskills.Served }
+    Refuse { error: ghskills.StoreError }
+    Wait
+    Load { had: Option<Had> }
+}
+
+/// What is known of a target before asking GitHub.
+priv struct Had {
+    commit: str
+    kind: ghskills.RefKind
+}
+
+/// How a load ended.
+priv enum Outcome {
+    /// The skills that were in memory are current.
+    Same
+    New { commit: str, kind: ghskills.RefKind, loaded: ghskills.Loaded, checked_at: u64 }
+    /// GitHub failed, but there are skills to serve: those in memory, or these from the disk.
+    Stale { from_disk: Option<Outcome> }
+}
+
+/// The most entries in memory, failures included.
+priv const MAX_ENTRIES: u64 = 10_000
+
+pub layer ghskills.Store.Cached(config: ghskills.StoreConfig): ghskills.Store needs { ghskills.Git, std.sys.Fs, std.sys.Clock, std.Log } fails { std.sys.IoError } {
+    let state: std.sync.Shared<std.sync.Mutex<State>> = ghskills.open_state(config)?
+
+    fn find(t: ghskills.Target, who: ghskills.Caller) -> ghskills.Served fails { ghskills.StoreError } {
+        let key = t.key()
+        let give_up = mcp.wall_ms() + config.wait_ms
+        // Whether this request is counted in `waiting`.
+        let counted = false
+        loop {
+            let now = mcp.wall_ms()
+            let plan = std.sync.Shared.with_mutex(state) { mut s => ghskills.plan(config, mut s, t, key, who, now, mut counted) }
+            match plan {
+                .Use { served } => {
+                    ghskills.uncount(state, counted)
+                    return served
+                },
+                .Refuse { error } => {
+                    ghskills.uncount(state, counted)
+                    fail error
+                },
+                .Wait => {
+                    if now > give_up {
+                        ghskills.uncount(state, counted)
+                        fail ghskills.StoreError.Busy
+                    }
+                    std.sys.Clock.sleep(std.time.millis(20))
+                },
+                .Load { had } => {
+                    let ended = try ghskills.load(config, state, t, key, had, who)
+                    // The next turn uses what this left: the skills, or the failure.
+                    ghskills.settle(config, state, key, ended)
+                    ghskills.trim(config, state)
+                },
+            }
+        }
+    }
+
+    fn refresh_due() -> u64 {
+        let now = mcp.wall_ms()
+        let due = std.sync.Shared.with_mutex(state) { mut s =>
+            let out: Vec<(str, ghskills.Target)> = []
+            for key in s.entries.keys_view() {
+                let .Some(e) = s.entries.get_view(key) else { continue }
+                if e.commit.is_some() && !e.busy && e.kind is .Branch && now >= e.checked_at + config.refresh_ms && now < e.used_at + config.keep_ms {
+                    out.push((key.clone(), e.target.clone()))
+                }
+            }
+            out
+        }
+        let done: u64 = 0
+        for (key, t) in due {
+            if std.tasks.scope_cancelled() { return done }
+            // It may have gone, or a request may be refreshing it.
+            let had = std.sync.Shared.with_mutex(state) { mut s =>
+                let .Some(e) = s.entries.remove(key) else { return Option<Had>.None }
+                let had: Option<Had> = if e.busy { .None } else if e.commit is .Some(c) { .Some(Had { commit: c.clone(), kind: e.kind }) } else { .None }
+                if had.is_some() { e.busy = true }
+                s.entries.insert(key.clone(), e)
+                had
+            }
+            if had.is_none() { continue }
+            let ended = try ghskills.load(config, state, t, key, had, ghskills.Caller {})
+            ghskills.settle(config, state, key, ended)
+            done += 1
+        }
+        if done > 0 { ghskills.trim(config, state) }
+        done
+    }
+
+    fn stats() -> ghskills.StoreStats {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let loaded: u64 = 0
+            for key in s.entries.keys_view() {
+                if s.entries.get_view(key) is .Some(e) && e.commit.is_some() { loaded += 1 }
+            }
+            ghskills.StoreStats { in_memory: loaded, on_disk: s.disk.len(), disk_bytes: ghskills.disk_total(s) }
+        }
+    }
+}
+
+priv fn ghskills.disk_total(s: State) -> u64 {
+    let total: u64 = 0
+    for key in s.disk.keys_view() {
+        if s.disk.get_view(key) is .Some(d) { total += d.bytes }
+    }
+    total
+}
+
+priv fn ghskills.uncount(state: std.sync.Shared<std.sync.Mutex<State>>, counted: bool) {
+    if counted { std.sync.Shared.with_mutex(state) { mut s => s.waiting -= 1 } }
+}
+
+/// Decides what a request for `t` does, and takes the target (`busy`) when that is to load it.
+priv fn ghskills.plan(config: ghskills.StoreConfig, mut s: State, t: ghskills.Target, key: str, who: ghskills.Caller, now: u64, mut counted: bool) -> Plan {
+    let e = s.entries.remove(key) ?? Entry { target: t.clone() }
+    e.used_at = now
+    if s.disk.remove(key) is .Some(d) { s.disk.insert(key.clone(), OnDisk { bytes: d.bytes, used_at: now }) }
+    let plan = ghskills.plan_for(config, mut s, mut e, key, who, now, mut counted)
+    s.entries.insert(key.clone(), e)
+    plan
+}
+
+priv fn ghskills.plan_for(config: ghskills.StoreConfig, mut s: State, mut e: Entry, key: str, who: ghskills.Caller, now: u64, mut counted: bool) -> Plan {
+    if e.commit is .Some(commit) {
+        // The background refresh comes first; past twice the interval, the request does it.
+        let fresh = e.kind is .Tag || now < e.checked_at + config.refresh_ms * 2
+        if fresh || e.busy || (!counted && s.waiting >= config.max_waiting) {
+            return Plan.Use { served: ghskills.Served { skills: e.skills.clone(), commit: commit.clone(), kind: e.kind } }
+        }
+        if !counted {
+            s.waiting += 1
+            counted = true
+        }
+        e.busy = true
+        return Plan.Load { had: .Some(Had { commit: commit.clone(), kind: e.kind }) }
+    }
+    if !e.busy && now < e.retry_at {
+        if e.error is .Some(error) { return Plan.Refuse { error: error.clone() } }
+    }
+    if !counted {
+        if s.waiting >= config.max_waiting { return Plan.Refuse { error: .Busy } }
+        s.waiting += 1
+        counted = true
+    }
+    if e.busy { return Plan.Wait }
+    // A repository not on disk costs a clone: its client pays.
+    if !s.disk.contains(key) {
+        if ghskills.spend(config.budget, mut s.spent, who.client, now) is .Some(retry_s) { return Plan.Refuse { error: .OverBudget { retry_s } } }
+    }
+    e.busy = true
+    Plan.Load { had: .None }
+}
+
+/// Brings a target up to date: from the disk, from GitHub, or both. Runs with the target taken.
+priv fn ghskills.load(config: ghskills.StoreConfig, state: std.sync.Shared<std.sync.Mutex<State>>, t: ghskills.Target, key: str, had: Option<Had>, who: ghskills.Caller) -> Outcome needs { ghskills.Git, std.sys.Fs, std.sys.Clock, std.Log } fails { ghskills.StoreError } {
+    let known = had.clone()
+    let from_disk: Option<Outcome> = .None
+    if known.is_none() {
+        if ghskills.read_snapshot(config, t, key) is .Some((snap, loaded)) {
+            let current = snap.kind is .Tag || mcp.wall_ms() < snap.checked_at + config.refresh_ms
+            let found = Outcome.New { commit: snap.commit.clone(), kind: snap.kind, loaded, checked_at: snap.checked_at }
+            if current { return found }
+            known = .Some(Had { commit: snap.commit.clone(), kind: snap.kind })
+            from_disk = .Some(found)
+        }
+    }
+    let fetched = try ghskills.fetch(config, state, t, key, known, who)
+    match fetched {
+        .Ok(.Same) => {
+            // The disk's skills are current: they're as good as new ones.
+            if from_disk is .Some(.New { commit, kind, loaded, .. }) {
+                return Outcome.New { commit: commit.clone(), kind, loaded: loaded.clone(), checked_at: mcp.wall_ms() }
+            }
+            Outcome.Same
+        },
+        .Ok(o) => o,
+        .Err(e) => {
+            let gone = e is .Git { error: .NotFound { .. } | .NoSkills { .. } | .TooLarge { .. } }
+            std.Log.log(if gone { .Info } else { .Warn }, "ghskills.store", "Can't read a repository", [.Str("request_id", ghskills.or_dash(who.request_id)), .Str("target", t.show()), .Str("error", e.message()), .Bool("serving_stale", known.is_some() && !gone)])
+            if gone {
+                ghskills.drop_snapshot(config, state, key)
+                fail e.clone()
+            }
+            if known.is_none() { fail e.clone() }
+            Outcome.Stale { from_disk }
+        },
+    }
+}
+
+/// Asks GitHub where `t` is, and clones it unless it's still at the known commit.
+priv fn ghskills.fetch(config: ghskills.StoreConfig, state: std.sync.Shared<std.sync.Mutex<State>>, t: ghskills.Target, key: str, known: Option<Had>, who: ghskills.Caller) -> Outcome needs { ghskills.Git, std.sys.Fs, std.sys.Clock, std.Log } fails { ghskills.StoreError } {
+    let started = mcp.wall_ms()
+    let at = ghskills.Git.resolve(t) catch { e => fail ghskills.StoreError.Git { error: e } }
+    if known is .Some(h) && h.commit == at.commit {
+        ghskills.touch_snapshot(config, key, mcp.wall_ms())
+        return Outcome.Same
+    }
+    let n = std.sync.Shared.with_mutex(state) { mut s =>
+        s.next_work += 1
+        s.next_work
+    }
+    let work = "${config.dir}/work/${n}"
+    defer ghskills.remove_quietly(work)
+    let made = "${work}/new"
+    try {
+        std.sys.Fs.make_dir_all(made)?
+        let commit = ghskills.Git.export(t, "${work}/clone", made)?
+        let loaded = ghskills.load_dir(t, "${made}/skills")?
+        for why in loaded.skipped {
+            std.Log.log(.Info, "ghskills.store", "A skill can't be served", [.Str("request_id", ghskills.or_dash(who.request_id)), .Str("target", t.show()), .Str("reason", why)])
+        }
+        if loaded.skills.is_empty() { fail ghskills.GitError.NoSkills { what: t.show() } }
+        let checked_at = mcp.wall_ms()
+        let (files, bytes) = ghskills.tree_size("${made}/skills")?
+        let snap = Snapshot { owner: t.owner.clone(), repo: t.repo.clone(), ref: t.ref.clone(), kind: at.kind, commit: commit.clone(), checked_at, files, bytes }
+        std.sys.Fs.write_atomic("${made}/snapshot.json", std.bytes.of_str(std.json.encode(snap)).view_of())?
+        let home = ghskills.home_of(config, key)
+        std.sys.Fs.remove_tree(home)?
+        std.sys.Fs.rename(made, home)?
+        std.sync.Shared.with_mutex(state) { mut s => s.disk.insert(key.clone(), OnDisk { bytes, used_at: checked_at }) }
+        std.Log.log(.Info, "ghskills.store", "Repository fetched", [.Str("request_id", ghskills.or_dash(who.request_id)), .Str("target", t.show()), .Str("commit", commit), .Uint("skills", loaded.skills.len()), .Uint("bytes", bytes), .Uint("took_ms", checked_at - started)])
+        Outcome.New { commit, kind: at.kind, loaded, checked_at }
+    } catch {
+        std.sys.IoError { kind, path } => fail ghskills.StoreError.Disk { reason: "${std.text.show(kind)} at ${path}" },
+        e => fail ghskills.StoreError.Git { error: e },
+    }
+}
+
+/// Records how a load ended, and gives the target back.
+priv fn ghskills.settle(config: ghskills.StoreConfig, state: std.sync.Shared<std.sync.Mutex<State>>, key: str, ended: Result<Outcome, ghskills.StoreError>) needs { std.sys.Clock } {
+    let now = mcp.wall_ms()
+    std.sync.Shared.with_mutex(state) { mut s =>
+        let .Some(e) = s.entries.remove(key) else { return }
+        e.busy = false
+        match ended {
+            .Ok(.Same) => e.checked_at = now,
+            .Ok(.New { commit, kind, loaded, checked_at }) => ghskills.keep(mut e, commit, kind, loaded, checked_at),
+            .Ok(.Stale { from_disk }) => {
+                if from_disk is .Some(.New { commit, kind, loaded, .. }) { ghskills.keep(mut e, commit, kind, loaded, now) }
+                // Not tried again until the next interval.
+                e.checked_at = now
+            },
+            .Err(error) => {
+                e.commit = .None
+                e.skills = []
+                e.bytes = 0
+                let gone = error is .Git { error: .NotFound { .. } | .NoSkills { .. } | .TooLarge { .. } }
+                e.retry_at = now + (if gone { config.missing_ms } else { config.failed_ms })
+                e.error = .Some(error.clone())
+            },
+        }
+        s.entries.insert(key.clone(), e)
+    }
+}
+
+priv fn ghskills.keep(mut e: Entry, commit: str, kind: ghskills.RefKind, loaded: ghskills.Loaded, checked_at: u64) {
+    e.commit = .Some(commit.clone())
+    e.kind = kind
+    e.skills = loaded.skills.clone()
+    e.bytes = loaded.bytes
+    e.checked_at = checked_at
+    e.error = .None
+    e.retry_at = 0
+}
+
+/// Drops the least recently used targets past the limits, from memory and from the disk. One
+/// being loaded stays.
+priv fn ghskills.trim(config: ghskills.StoreConfig, state: std.sync.Shared<std.sync.Mutex<State>>) needs { std.sys.Fs, std.Log } {
+    let dropped = std.sync.Shared.with_mutex(state) { mut s =>
+        let order: Vec<(u64, str)> = []
+        let bytes: u64 = 0
+        for key in s.entries.keys_view() {
+            let .Some(e) = s.entries.get_view(key) else { continue }
+            bytes += e.bytes
+            if !e.busy { order.push((e.used_at, key.clone())) }
+        }
+        order.sort_by { (a: (u64, str), b: (u64, str)) -> std.Ordering => a.0.cmp(b.0) }
+        for (_, key) in order {
+            if bytes <= config.memory_bytes && s.entries.len() <= MAX_ENTRIES { break }
+            if s.entries.remove(key) is .Some(e) { bytes -= e.bytes }
+        }
+        let old: Vec<(u64, str)> = []
+        for key in s.disk.keys_view() {
+            let busy = if s.entries.get_view(key) is .Some(e) { e.busy } else { false }
+            if s.disk.get_view(key) is .Some(d) && !busy { old.push((d.used_at, key.clone())) }
+        }
+        old.sort_by { (a: (u64, str), b: (u64, str)) -> std.Ordering => a.0.cmp(b.0) }
+        let total = ghskills.disk_total(s)
+        let dropped: Vec<str> = []
+        for (_, key) in old {
+            if total <= config.disk_bytes { break }
+            let .Some(d) = s.disk.remove(key) else { continue }
+            total -= d.bytes
+            // Moved aside in one step, so that nobody loads half of it.
+            s.next_work += 1
+            let aside = "${config.dir}/work/${s.next_work}"
+            if (try std.sys.Fs.rename(ghskills.home_of(config, key), aside)).is_ok() { dropped.push(aside) }
+        }
+        dropped
+    }
+    for path in dropped { ghskills.remove_quietly(path) }
+    if !dropped.is_empty() { std.Log.log(.Info, "ghskills.store", "Dropped old snapshots", [.Uint("count", dropped.len())]) }
+}
+
+// The disk.
+
+priv fn ghskills.home_of(config: ghskills.StoreConfig, key: str) -> str { "${config.dir}/repos/${key}" }
+
+/// Prepares the cache's directories, and lists the snapshots a previous run left.
+priv fn ghskills.open_state(config: ghskills.StoreConfig) -> std.sync.Shared<std.sync.Mutex<State>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Map<str, OnDisk> = Map.new()
+    std.sys.Fs.remove_tree("${config.dir}/work")?
+    std.sys.Fs.make_dir_all("${config.dir}/work")?
+    let repos = "${config.dir}/repos"
+    std.sys.Fs.make_dir_all(repos)?
+    for e in std.sys.Fs.list(repos)? {
+        let home = "${repos}/${e.name}"
+        match ghskills.snapshot_at(home) {
+            .Some(snap) => out.insert(e.name.clone(), OnDisk { bytes: snap.bytes, used_at: snap.checked_at }),
+            .None => ghskills.remove_quietly(home),
+        }
+    }
+    std.sync.Shared.new_mutex<State>(State { disk: out })
+}
+
+priv fn ghskills.snapshot_at(home: str) -> Option<Snapshot> needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text("${home}/snapshot.json")).ok() ?? return .None
+    (try std.json.decode<Snapshot>(text)).ok()
+}
+
+/// The files and bytes under `dir`.
+priv fn ghskills.tree_size(dir: str) -> (u64, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: u64 = 0
+    let bytes: u64 = 0
+    for e in std.fs_ops.walk_dir(dir)? {
+        if e.is_dir { continue }
+        files += 1
+        bytes += std.sys.Fs.stat(e.path)?.len
+    }
+    (files, bytes)
+}
+
+/// The snapshot of `t`, if it's whole.
+priv fn ghskills.read_snapshot(config: ghskills.StoreConfig, t: ghskills.Target, key: str) -> Option<(Snapshot, ghskills.Loaded)> needs { std.sys.Fs } {
+    let home = ghskills.home_of(config, key)
+    let snap = ghskills.snapshot_at(home) ?? return .None
+    let size = (try ghskills.tree_size("${home}/skills")).ok() ?? return .None
+    if size != (snap.files, snap.bytes) { return .None }
+    let loaded = (try ghskills.load_dir(t, "${home}/skills")).ok() ?? return .None
+    if loaded.skills.is_empty() { return .None }
+    .Some((snap, loaded))
+}
+
+/// Records on disk that a snapshot was found current. Without it, the only loss is a check
+/// after a restart.
+priv fn ghskills.touch_snapshot(config: ghskills.StoreConfig, key: str, now: u64) needs { std.sys.Fs } {
+    let home = ghskills.home_of(config, key)
+    let snap = ghskills.snapshot_at(home) ?? return
+    snap.checked_at = now
+    std.sys.Fs.write_atomic("${home}/snapshot.json", std.bytes.of_str(std.json.encode(snap)).view_of()) catch { std.sys.IoError { .. } => return }
+}
+
+priv fn ghskills.drop_snapshot(config: ghskills.StoreConfig, state: std.sync.Shared<std.sync.Mutex<State>>, key: str) needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex(state) { mut s => let _ = s.disk.remove(key) }
+    ghskills.remove_quietly(ghskills.home_of(config, key))
+}
+
+pub fn ghskills.StoreError.message(e: ghskills.StoreError) -> str {
+    match e {
+        .Git { error } => error.message(),
+        .OverBudget { retry_s } => "too many new repositories from this client; try again in ${retry_s} seconds",
+        .Busy => "too many repositories are being fetched; try again in a few seconds",
+        .Disk { reason } => "the disk cache failed: ${reason}",
+    }
+}

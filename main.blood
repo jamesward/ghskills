@@ -1,0 +1,89 @@
+/// ghskills: the Agent Skills of any public GitHub repository with a `skills/` directory, as an
+/// MCP server at `/owner/repo` or `/owner/repo/<branch or tag>`.
+namespace ghskills
+
+pub const ghskills.VERSION: str = "0.1.0"
+
+/// The server every repository's is made from.
+pub fn ghskills.server() -> mcp.Server {
+    mcp.Server { info: mcp.Implementation { name: "ghskills", version: ghskills.VERSION } }
+}
+
+/// The HTTP settings: any `Host` (it's a public server behind a router), and a pattern for
+/// every repository's path. Workers wait for clones, up to `StoreConfig.max_waiting` of them.
+pub fn ghskills.http_config() -> mcp.HttpConfig {
+    mcp.HttpConfig { path: "/{owner}/{repo}", more_paths: ["/{owner}/{repo}/*ref"], workers: 16, reactors: 4, allowed_hosts: ["*"] }
+}
+
+/// How often the branches in use are looked over for those due a refresh.
+priv const TICK_MS: u64 = 5_000
+
+/// Refreshes branches until the scope is cancelled.
+pub fn ghskills.refresher(tick_ms: u64) needs { ghskills.Store, std.sys.Clock } {
+    loop {
+        if std.tasks.scope_cancelled() { return }
+        let _ = ghskills.Store.refresh_due()
+        std.sys.Clock.sleep(std.time.millis(tick_ms.to_i64()))
+    }
+}
+
+/// A whole number of at least `min` from environment variable `name`, or `default`.
+priv fn ghskills.number(name: str, default: u64, min: u64) -> u64 needs { std.sys.Env } {
+    let text = std.sys.Env.var(name) ?? return default
+    let n = (try std.num.parse_u64(text.trim())).ok() ?? return default
+    if n < min || n > 1_000_000 { default } else { n }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let level = ghskills.level_named(std.sys.Env.var("LOG_LEVEL") ?? "")
+        let port = ghskills.number("PORT", 8080, 1)
+        let store = ghskills.StoreConfig {
+            dir: std.sys.Env.var("CACHE_DIR") ?? "/tmp/ghskills",
+            refresh_ms: ghskills.number("REFRESH_SECONDS", 300, 10) * 1_000,
+            memory_bytes: ghskills.number("MEMORY_CACHE_MB", 128, 1) * 1_048_576,
+            disk_bytes: ghskills.number("DISK_CACHE_MB", 1_024, 1) * 1_048_576,
+            budget: ghskills.Budget { fetches: ghskills.number("CLIENT_FETCH_BUDGET", 30, 0) },
+        }
+        provide { ghskills.JsonLog(level) } {
+            try {
+                let git = ghskills.git_version(ghskills.GitConfig {})?
+                provide {
+                    std.tasks.Tasks = std.tasks.PoolTasks,
+                    ghskills.Git.Cli(ghskills.GitConfig {}),
+                    ghskills.Store.Cached(store),
+                    mcp.Sessions.Memory,
+                    mcp.Tools.None,
+                    mcp.Resources.None,
+                    mcp.Prompts.None,
+                    mcp.Completions.None,
+                    mcp.Events.None,
+                    mcp.Webhooks.None,
+                    mcp.TokenVerifier.None,
+                    ghskills.Repositories(store.refresh_ms),
+                    ghskills.Routes,
+                } {
+                    let listener = std.sys.Net.listen(std.sys.SocketAddr.unspecified(port.to_u16()), std.sys.ListenOptions { backlog: 1_024 })?
+                    defer std.sys.Net.close_quiet(move listener)
+                    let s = ghskills.Store.stats()
+                    std.Log.log(.Info, "ghskills", "ghskills starting", [.Uint("port", port), .Str("version", ghskills.VERSION), .Str("git", git), .Str("cache_dir", store.dir), .Uint("refresh_ms", store.refresh_ms), .Uint("repositories_on_disk", s.on_disk)])
+                    scope {
+                        let refreshing = fork { ghskills.refresher(TICK_MS) }
+                        mcp.serve_http_with(ghskills.server(), ghskills.http_config(), .None, listener)
+                        std.tasks.Task.cancel(move refreshing)
+                    }
+                }
+                0
+            } catch {
+                std.sys.IoError { kind, path } => ghskills.not_started("${std.text.show(kind)} ${path}"),
+                ghskills.GitError.Failed { reason } => ghskills.not_started(reason),
+                ghskills.GitError.NotFound { .. } | ghskills.GitError.NoSkills { .. } | ghskills.GitError.TooLarge { .. } => ghskills.not_started("git failed"),
+            }
+        }
+    }
+}
+
+priv fn ghskills.not_started(reason: str) -> u8 needs { std.Log } {
+    std.Log.log(.Error, "ghskills", "Can't start", [.Str("error", reason)])
+    1
+}

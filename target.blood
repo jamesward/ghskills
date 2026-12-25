@@ -1,0 +1,86 @@
+/// What a request's path names: a GitHub repository and, optionally, one of its branches or
+/// tags. Everything here ends up in a `git` command line and a URL, so it's checked strictly.
+namespace ghskills
+
+/// A repository, and the branch or tag asked for (`""` for the default branch). GitHub's
+/// owner and repository names ignore case, so both are kept in lower case.
+@derive(std.Eq)
+pub struct ghskills.Target {
+    pub owner: str
+    pub repo: str
+    pub ref: str = ""
+}
+
+/// Why a path names no repository.
+pub struct ghskills.BadPath {
+    pub message: str
+}
+
+/// `owner/repo`, or `owner/repo@ref`.
+pub fn ghskills.Target.show(t: ghskills.Target) -> str {
+    if t.ref.is_empty() { "${t.owner}/${t.repo}" } else { "${t.owner}/${t.repo}@${t.ref}" }
+}
+
+/// The name of the target's directory in the disk cache.
+pub fn ghskills.Target.key(t: ghskills.Target) -> str {
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(t.show())))
+}
+
+/// Reads `/owner/repo` or `/owner/repo/ref` (percent-encoded). A ref may hold slashes, as
+/// `feature/x` does.
+pub fn ghskills.target_of(path: str) -> ghskills.Target fails { ghskills.BadPath } {
+    let text = ""
+    std.enc.push_percent_decode(mut text, path) catch {
+        std.Malformed { .. } => fail ghskills.BadPath { message: "the path isn't valid percent-encoded UTF-8" },
+    }
+    let parts = text.split("/")
+    if parts.len() < 3 || !parts[0].is_empty() { fail ghskills.BadPath { message: "the path must be /owner/repo or /owner/repo/ref" } }
+    let owner = parts[1].lower()
+    let repo = parts[2].lower()
+    if repo.ends_with(".git") { repo = repo[0..repo.len() - 4].clone() }
+    if !ghskills.owner_ok(owner) { fail ghskills.BadPath { message: "not a GitHub owner name" } }
+    if !ghskills.repo_ok(repo) { fail ghskills.BadPath { message: "not a GitHub repository name" } }
+    let rest: Vec<str> = []
+    for i in 3..parts.len() { rest.push(parts[i].clone()) }
+    // `/owner/repo/` is `/owner/repo`.
+    let ref = std.text.join(rest, "/")
+    if !ref.is_empty() && !ghskills.ref_ok(ref) { fail ghskills.BadPath { message: "not a branch or tag name" } }
+    ghskills.Target { owner, repo, ref }
+}
+
+priv fn ghskills.alnum(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+/// Letters, digits and hyphens, and the `_` of managed users.
+priv fn ghskills.owner_ok(s: str) -> bool {
+    if s.is_empty() || s.len() > 100 || !ghskills.alnum(s.byte(0)) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(ghskills.alnum(b) || b == '-' || b == '_') { return false }
+    }
+    true
+}
+
+priv fn ghskills.repo_ok(s: str) -> bool {
+    if s.is_empty() || s.len() > 100 || s == "." || s == ".." { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(ghskills.alnum(b) || b == '-' || b == '_' || b == '.') { return false }
+    }
+    true
+}
+
+/// The rules of `git check-ref-format`, and no leading `-`.
+pub fn ghskills.ref_ok(s: str) -> bool {
+    if s.is_empty() || s.len() > 244 || s.starts_with("-") || s.ends_with(".") || s == "@" { return false }
+    if s.contains("..") || s.contains("@{") { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b <= 0x20 || b == 0x7f || b == '~' || b == '^' || b == ':' || b == '?' || b == '*' || b == '[' || b == '\\' { return false }
+    }
+    for part in s.split("/") {
+        if part.is_empty() || part.starts_with(".") || part.ends_with(".lock") { return false }
+    }
+    true
+}

@@ -1,0 +1,244 @@
+/// The cache and the server, with a stand-in for GitHub whose state is files in a directory.
+namespace ghskills
+
+/// Every repository is at the commit in `dir/commit`, and has one skill described by it. A ref
+/// starting with `v` is a tag. While `dir/down` exists, GitHub can't be reached; while
+/// `dir/gone` does, there's no such repository. Each clone adds a byte to `dir/clones`.
+priv layer FakeGitHub(dir: str): ghskills.Git needs { std.sys.Fs } {
+    fn resolve(t: ghskills.Target) -> ghskills.Resolved fails { ghskills.GitError } {
+        if t.repo == "missing" || has(dir, "gone") { fail ghskills.GitError.NotFound { what: t.show() } }
+        if has(dir, "down") { fail ghskills.GitError.Failed { reason: "down" } }
+        ghskills.Resolved { commit: text(dir, "commit"), kind: if t.ref.starts_with("v") { .Tag } else { .Branch } }
+    }
+    fn export(t: ghskills.Target, _work: str, out: str) -> str fails { ghskills.GitError, std.sys.IoError } {
+        let commit = text(dir, "commit")
+        std.sys.Fs.write("${dir}/clones", std.bytes.of_str("${text(dir, "clones")}+"))?
+        std.sys.Fs.make_dir_all("${out}/skills/hello")?
+        std.sys.Fs.write("${out}/skills/hello/SKILL.md", std.bytes.of_str("---\nname: hello\ndescription: ${t.show()} at ${commit}\n---\n"))?
+        commit
+    }
+}
+
+priv fn has(dir: str, name: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists("${dir}/${name}")).ok() ?? false }
+priv fn text(dir: str, name: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text("${dir}/${name}")).ok() ?? "" }
+priv fn put(dir: str, name: str, value: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write("${dir}/${name}", std.bytes.of_str(value))? }
+
+/// The description of the skill served for `path`, or why there's none.
+priv fn asked(path: str) -> str needs { ghskills.Store } {
+    let t = (try ghskills.target_of(path)).ok() ?? return "bad path"
+    try { ghskills.Store.find(t, ghskills.Caller { client: "1.2.3.4" })?.skills[0].description.clone() } catch { e => e.message() }
+}
+
+test "store: one clone for many requests, a refresh when the branch moves, and never for a tag" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Test, std.Log.Null } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let dir = tmp.path()
+        put(dir, "commit", "c1")?
+        let config = ghskills.StoreConfig { dir: "${dir}/cache", refresh_ms: 100 }
+        provide { FakeGitHub(dir), ghskills.Store.Cached(config) } {
+            assert asked("/a/b") == "a/b at c1"
+            assert asked("/a/b") == "a/b at c1"
+            assert asked("/a/b/v1") == "a/b@v1 at c1"
+            assert text(dir, "clones") == "++"
+            // Not due yet.
+            put(dir, "commit", "c2")?
+            assert asked("/a/b") == "a/b at c1"
+            std.sys.Clock.Test.advance(std.time.millis(120))
+            assert ghskills.Store.refresh_due() == 1
+            assert asked("/a/b") == "a/b at c2"
+            assert asked("/a/b/v1") == "a/b@v1 at c1"
+            assert text(dir, "clones") == "+++"
+            // Due, but unmoved: no clone.
+            std.sys.Clock.Test.advance(std.time.millis(120))
+            assert ghskills.Store.refresh_due() == 1
+            assert text(dir, "clones") == "+++"
+            // Past twice the interval without a background refresh, the request does it.
+            put(dir, "commit", "c3")?
+            std.sys.Clock.Test.advance(std.time.millis(250))
+            assert asked("/a/b") == "a/b at c3"
+        }
+    }
+}
+
+test "store: a restart serves from the disk, an outage serves what is there, and a repository that goes is dropped" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Test, std.Log.Null } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let dir = tmp.path()
+        put(dir, "commit", "c1")?
+        provide { FakeGitHub(dir) } {
+            let slow = ghskills.StoreConfig { dir: "${dir}/cache" }
+            provide { ghskills.Store.Cached(slow) } { assert asked("/a/b") == "a/b at c1" }
+            put(dir, "down", "")?
+            provide { ghskills.Store.Cached(slow) } {
+                assert ghskills.Store.stats().on_disk == 1
+                assert asked("/a/b") == "a/b at c1"
+                assert asked("/a/new") == "GitHub can't be read: down"
+            }
+            // The snapshot is due a check, which fails.
+            std.sys.Clock.Test.advance(std.time.millis(60))
+            provide { ghskills.Store.Cached(ghskills.StoreConfig { dir: "${dir}/cache", refresh_ms: 50 }) } {
+                assert asked("/a/b") == "a/b at c1"
+                std.sys.Clock.Test.advance(std.time.millis(120))
+                assert asked("/a/b") == "a/b at c1"
+                assert text(dir, "clones") == "+"
+                put(dir, "gone", "")?
+                std.sys.Clock.Test.advance(std.time.millis(120))
+                assert asked("/a/b").contains("no such public repository")
+                assert ghskills.Store.stats().on_disk == 0
+            }
+            // A snapshot that isn't whole is fetched again.
+            std.sys.Fs.remove("${dir}/gone")?
+            std.sys.Fs.remove("${dir}/down")?
+            provide { ghskills.Store.Cached(slow) } { assert asked("/a/b") == "a/b at c1" }
+            let home = "${dir}/cache/repos/${ghskills.target_of("/a/b")?.key()}"
+            std.sys.Fs.remove("${home}/skills/hello/SKILL.md")?
+            provide { ghskills.Store.Cached(slow) } { assert asked("/a/b") == "a/b at c1" }
+            assert text(dir, "clones") == "+++"
+        }
+    }
+}
+
+test "store: the least recently used snapshots go when the disk or memory is full" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Test, std.Log.Null } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let dir = tmp.path()
+        put(dir, "commit", "c1")?
+        // Each snapshot is about 50 bytes.
+        let config = ghskills.StoreConfig { dir: "${dir}/cache", disk_bytes: 120, memory_bytes: 60 }
+        provide { FakeGitHub(dir), ghskills.Store.Cached(config) } {
+            for path in ["/a/one", "/a/two", "/a/one", "/a/three"] {
+                assert asked(path).ends_with("at c1")
+                std.sys.Clock.Test.advance(std.time.millis(3))
+            }
+            let s = ghskills.Store.stats()
+            assert s.on_disk == 2
+            assert s.in_memory == 1
+            assert std.sys.Fs.list("${dir}/cache/repos")?.len() == 2
+            assert std.sys.Fs.list("${dir}/cache/work")?.is_empty()
+            // `one` was used after `two`, so it's still on disk.
+            assert asked("/a/one").ends_with("at c1")
+            assert text(dir, "clones") == "+++"
+        }
+    }
+}
+
+test "store: requests for one repository at once share a clone" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let dir = tmp.path()
+        put(dir, "commit", "c1")?
+        provide { FakeGitHub(dir), ghskills.Store.Cached(ghskills.StoreConfig { dir: "${dir}/cache" }) } {
+            let got = std.tasks.par_map([1u64, 2, 3, 4, 5, 6]) { _ => asked("/a/b") }
+            for g in got { assert g == "a/b at c1" }
+            assert text(dir, "clones") == "+"
+        }
+    }
+}
+
+/// What a client sees, one line per step.
+priv fn session(port: u16) -> Vec<str> needs { mcp.ClientIo } fails { mcp.ClientError } {
+    let out: Vec<str> = []
+    for path in ["/acme/tools", "/Acme/Tools/feature/x"] {
+        let c = mcp.Client.connect(mcp.ClientConfig { url: "http://localhost:${port}${path}" })?
+        defer c.close()
+        for e in c.list_skills()? {
+            out.push("${e.uri} ${e.description()}")
+            out.push(c.load_skill(e)?.trim())
+        }
+    }
+    out
+}
+
+/// The status line and headers, then the body, of a `skills/list` at `path`.
+priv fn post(port: u16, path: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"skills/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{},\"io.modelcontextprotocol/clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}}"
+    http_text(port, "POST ${path} HTTP/1.1\r\nHost: example.dev\r\nX-Forwarded-For: 9.9.9.9\r\nX-Request-ID: req-1\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: skills/list\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n${body}")?
+}
+
+priv fn http_text(port: u16, request: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, std.bytes.of_str(request).view_of())?
+    let out = std.bytes.Bytes.new()
+    while std.sys.Net.recv_upto(fd, mut out, 65536)? > 0 {}
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Keeps log lines in the file at `path`.
+priv layer FileLog(path: str): std.Log needs { std.sys.Fs, std.sys.Clock } {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+    fn emit(level: std.log.Level, target: str, _ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        let line = ghskills.log_line("now", level, target, msg, fields)
+        let before = (try std.sys.Fs.read_text(path)).ok() ?? ""
+        std.sys.Fs.write(path, std.bytes.of_str("${before}${line}\n")) catch { std.sys.IoError { .. } => return }
+    }
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+    }
+}
+
+test "server: a repository's skills at its path, over HTTP" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let dir = tmp.path()
+        put(dir, "commit", "c1")?
+        let config = ghskills.StoreConfig { dir: "${dir}/cache", budget: ghskills.Budget { fetches: 2 } }
+        provide {
+            FileLog("${dir}/log"),
+            FakeGitHub(dir),
+            ghskills.Store.Cached(config),
+            mcp.Sessions.Memory,
+            mcp.Tools.None,
+            mcp.Resources.None,
+            mcp.Prompts.None,
+            mcp.Completions.None,
+            mcp.Events.None,
+            mcp.Webhooks.None,
+            mcp.TokenVerifier.None,
+            ghskills.Repositories(config.refresh_ms),
+            ghskills.Routes,
+        } {
+            let listener = mcp.listen_local(0)?
+            defer std.sys.Net.close_quiet(move listener)
+            let port = std.sys.Net.local_port(listener)?
+            let (seen, missing, cached, over, bad, health, home) = scope {
+                let server = fork { mcp.serve_http_with(ghskills.server(), ghskills.http_config(), .None, listener) }
+                defer std.tasks.Task.cancel(move server)
+                let seen = provide { mcp.InputHandler.None, http.TlsNone, http.DnsLookup } { try session(port) }
+                let missing = post(port, "/acme/missing")?
+                let cached = post(port, "/acme/tools")?
+                let _ = post(port, "/acme/third")?
+                let over = post(port, "/acme/fourth")?
+                let bad = post(port, "/.env/x")?
+                let health = http_text(port, "GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")?
+                let home = http_text(port, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")?
+                (seen, missing, cached, over, bad, health, home)
+            }
+            let lines = seen?
+            assert lines.len() == 4
+            assert lines[0] == "skill://acme/tools/hello/SKILL.md acme/tools at c1"
+            assert lines[1].contains("description: acme/tools at c1")
+            assert lines[2] == "skill://acme/tools/hello/SKILL.md acme/tools@feature/x at c1"
+            assert missing.starts_with("HTTP/1.1 404")
+            assert missing.contains("no such public repository")
+            assert cached.starts_with("HTTP/1.1 200")
+            // The missing one and the third spent the client's budget; cached ones are free.
+            assert over.starts_with("HTTP/1.1 429")
+            assert over.contains("Retry-After: ")
+            assert bad.starts_with("HTTP/1.1 404")
+            assert health.contains("\"repositoriesInMemory\":3")
+            assert home.contains("/<owner>/<repo>")
+            // What a request logs carries its id.
+            let fetched = for line in text(dir, "log").lines() {
+                if line.contains("Repository fetched") && line.contains("acme/third") { break line.clone() }
+            } else { "" }
+            assert fetched.contains("\"request_id\":\"req-1\"")
+        }
+    }
+}

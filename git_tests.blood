@@ -1,0 +1,96 @@
+/// The git layer, against repositories made on disk.
+namespace ghskills
+
+/// Runs a shell script in `dir`.
+priv fn sh(dir: str, script: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-ec", script.clone()]
+    cmd.cwd = dir.clone()
+    let _ = std.sys.Process.run(cmd)?
+}
+
+/// Makes `acme/tools.git`: a `main` with one skill, a symbolic link out of the repository, and a
+/// file outside `skills/`; a tag `v1` before the second skill; a branch `feature/x`, and one
+/// `bare` without `skills/`, and one `big` with a file of 300 KB.
+const MAKE_REPO: str = """
+mkdir -p acme/tools.git && cd acme/tools.git && git init -q -b main .
+git config user.name t && git config user.email t@example.com && git config commit.gpgsign false && git config uploadpack.allowFilter true
+mkdir -p skills/one other && printf -- '---\nname: one\ndescription: One\n---\nv1' > skills/one/SKILL.md
+echo secret > other/file && ln -s /etc/passwd skills/one/link
+git add -A && git commit -qm one && git tag v1
+mkdir skills/two && printf -- '---\nname: two\ndescription: Two\n---\n' > skills/two/SKILL.md && printf 'run' > skills/two/run.sh && chmod +x skills/two/run.sh
+git add -A && git commit -qm two && git branch feature/x
+git checkout -q -b bare && git rm -rq skills && git commit -qm bare && git checkout -q main
+git checkout -q -b big && head -c 300000 /dev/urandom > skills/one/blob && git add -A && git commit -qm big && git checkout -q main
+"""
+
+/// `exported`, or the name of the failure.
+priv fn outcome(root: str, path: str) -> str needs { ghskills.Git, std.sys.Fs } fails { std.sys.IoError, ghskills.BadPath } {
+    try { exported(root, path)? } catch {
+        ghskills.GitError.NoSkills { .. } => "no skills",
+        ghskills.GitError.NotFound { .. } => "not found",
+        ghskills.GitError.TooLarge { .. } => "too large",
+        ghskills.GitError.Failed { reason } => reason,
+        _ => ?,
+    }
+}
+
+/// Exports `path` and lists the files written.
+priv fn exported(root: str, path: str) -> str needs { ghskills.Git, std.sys.Fs } fails { ghskills.GitError, std.sys.IoError, ghskills.BadPath } {
+    let t = ghskills.target_of(path)?
+    let out = "${root}/out"
+    std.sys.Fs.remove_tree(out)?
+    std.sys.Fs.make_dir_all(out)?
+    let commit = ghskills.Git.export(t, "${root}/work", out)?
+    assert commit == ghskills.Git.resolve(t)?.commit
+    assert !std.sys.Fs.exists("${root}/work")?
+    let names: Vec<str> = []
+    for e in std.fs_ops.walk_dir(out)? {
+        if !e.is_dir { names.push(e.path[out.len() + 1..e.path.len()].clone()) }
+    }
+    std.text.join(names, " ")
+}
+
+test "git: only the regular files under skills/ of the ref asked for" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let root = tmp.path()
+        sh(root, MAKE_REPO)?
+        provide { ghskills.Git.Cli(ghskills.GitConfig { base: "file://${root}/" }) } {
+            assert exported(root, "/acme/tools")? == "skills/one/SKILL.md skills/two/SKILL.md skills/two/run.sh"
+            assert exported(root, "/acme/tools/feature/x")? == "skills/one/SKILL.md skills/two/SKILL.md skills/two/run.sh"
+            assert exported(root, "/acme/tools/v1")? == "skills/one/SKILL.md"
+            assert ghskills.Git.resolve(ghskills.target_of("/acme/tools/v1")?)?.kind == .Tag
+            assert ghskills.Git.resolve(ghskills.target_of("/acme/tools/main")?)?.kind == .Branch
+            assert outcome(root, "/acme/tools/bare")? == "no skills"
+            let nope = ghskills.target_of("/acme/tools/nope")?
+            assert (try ghskills.Git.resolve(nope)) is .Err(.NotFound { .. })
+        }
+        // Stopped while git downloads it, by the cap on the size of a file.
+        provide { ghskills.Git.Cli(ghskills.GitConfig { base: "file://${root}/", max_bytes: 100_000 }) } {
+            assert outcome(root, "/acme/tools/big")? == "too large"
+            assert outcome(root, "/acme/tools/v1")? == "skills/one/SKILL.md"
+        }
+        provide { ghskills.Git.Cli(ghskills.GitConfig { base: "file://${root}/", max_files: 1 }) } {
+            assert outcome(root, "/acme/tools")? == "too large"
+        }
+    }
+}
+
+test "git: refs are compared whole, and a branch comes before a tag" {
+    let listed = "aaa\trefs/heads/x/refs/heads/v1\nbbb\trefs/tags/v1\nccc\trefs/heads/v1\n"
+    assert ghskills.pick_ref(listed, "v1") == .Some(ghskills.Resolved { commit: "ccc", kind: .Branch })
+    assert ghskills.pick_ref("bbb\trefs/tags/v1\n", "v1") == .Some(ghskills.Resolved { commit: "bbb", kind: .Tag })
+    assert ghskills.pick_ref("ddd\tHEAD\n", "") == .Some(ghskills.Resolved { commit: "ddd", kind: .Branch })
+    assert ghskills.pick_ref("", "") == .None
+}
+
+test "git: a missing repository isn't an outage" {
+    let t = ghskills.target_of("/a/b")?
+    assert ghskills.git_failure(t, "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n") is .NotFound { .. }
+    assert ghskills.git_failure(t, "fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com\n") is .Failed { .. }
+    assert ghskills.git_failure(t, "remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found\n") is .NotFound { .. }
+    assert ghskills.git_failure(t, "warning: Could not find remote branch x to clone.\nfatal: Remote branch x not found in upstream origin\n") is .NotFound { .. }
+    assert ghskills.git_failure(t, "sh: 1: git: not found\n") is .Failed { .. }
+}
