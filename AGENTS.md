@@ -4,11 +4,11 @@ An MCP server, written in Blood on [blood-mcp](https://github.com/jamesward/bloo
 
 ## Skills
 
-Follow the `zen-of-projects` Skill (its "Blood Projects" section). For the Blood language, follow the `blood` Skill; for design, domain modeling, effects and testing strategy, follow `zen-of-james`. They come from the `skills` MCP server; read the relevant ones before working.
+Follow the `zen-of-projects` Skill (its "Blood Projects" section). For the Blood language, follow the `blood` Skill; for design, domain modeling, effects and testing strategy, follow `zen-of-james`. They come from the MCP servers in `.mcp.json`; read the relevant ones before working.
 
 ## MCP
 
-`skills`, in `.mcp.json` (enabled in `.claude/settings.json`) and `.kiro/settings/mcp.json`. In Claude Code its tools may be deferred: load them with ToolSearch.
+`skills` and `blood-skill`, in `.mcp.json` (enabled in `.claude/settings.json`) and `.kiro/settings/mcp.json`. In Claude Code their tools may be deferred: load them with ToolSearch.
 
 ## Build, Test & Dev Workflow
 
@@ -18,7 +18,6 @@ blood pkg fetch && blood check && blood lint && blood test && blood build ghskil
 
 - `PORT=18080 CACHE_DIR=/tmp/ghskills-dev bin/ghskills` serves it. It reads GitHub.
 - Tests need `git` but no network or Docker: `git_tests.blood` serves repositories it makes on disk over loopback with `git upload-pack` (`githttp.testing`, a test dependency); `server_tests.blood` runs the store and the whole server over loopback with a stand-in for GitHub. The server itself doesn't need `git`.
-- `blood-lint.json` allows `unwired_export`: lint reports the fetched `mcp` package's public API, which this program doesn't all use.
 - The server for each path is chosen by blood-mcp's `mcp.Servers`. Fix protocol bugs in blood-mcp, with a test there, then run `blood pkg update mcp` here.
 
 | File | What |
