@@ -18,7 +18,7 @@ blood pkg fetch && blood check && blood lint && blood test && blood build ghskil
 
 - `PORT=18080 CACHE_DIR=/tmp/ghskills-dev bin/ghskills` serves it. It reads GitHub.
 - Tests need `git` but no network or Docker: `git_tests.blood` serves repositories it makes on disk over loopback with `git upload-pack` (`githttp.testing`, a test dependency); `server_tests.blood` runs the store and the whole server over loopback with a stand-in for GitHub. The server itself doesn't need `git`.
-- The server for each path is chosen by blood-mcp's `mcp.Servers`. Fix protocol bugs in blood-mcp, with a test there, then run `blood pkg update mcp` here.
+- The server for each path is chosen by blood-mcp's `mcpx.Servers`. Fix protocol bugs in blood-mcp, with a test there, then run `blood pkg update mcp` here.
 
 | File | What |
 |---|---|
@@ -28,7 +28,7 @@ blood pkg fetch && blood check && blood lint && blood test && blood build ghskil
 | `loader.blood` | Files to the skills that can be served |
 | `store.blood` | The memory and disk caches, and refreshing |
 | `budget.blood` | What one client may have fetched |
-| `site.blood` | `mcp.Servers`, the routes beside MCP's, the request log |
+| `site.blood` | `mcpx.Servers`, the routes beside MCP's, the request log |
 | `home.blood` | The page at `/` |
 | `repo_page.blood` | The page a browser gets at a repository's MCP URL, or why there's none |
 | `setup.blood` | The steps for each agent, from the agents' docs, on both pages; the stylesheet |

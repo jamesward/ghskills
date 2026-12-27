@@ -47,11 +47,11 @@ test "budget: a client's fetches in a window, apart from other clients'" {
 test "loader: a skill that can't be served is left out, and a directory's name gives way to the skill's" {
     let t = ghskills.target_of("/acme/tools")?
     let got = ghskills.load_files(t, [
-        mcp.AssetFile { path: "README.md", content: std.bytes.of_str("hi") },
-        mcp.AssetFile { path: "good/SKILL.md", content: std.bytes.of_str("---\nname: good\ndescription: Good\n---\n") },
-        mcp.AssetFile { path: "good/scripts/a.sh", content: std.bytes.of_str("echo") },
-        mcp.AssetFile { path: "team/Other Dir/SKILL.md", content: std.bytes.of_str("---\nname: other\ndescription: Other\n---\n") },
-        mcp.AssetFile { path: "bad/SKILL.md", content: std.bytes.of_str("no frontmatter") },
+        mcpx.AssetFile { path: "README.md", content: std.bytes.of_str("hi") },
+        mcpx.AssetFile { path: "good/SKILL.md", content: std.bytes.of_str("---\nname: good\ndescription: Good\n---\n") },
+        mcpx.AssetFile { path: "good/scripts/a.sh", content: std.bytes.of_str("echo") },
+        mcpx.AssetFile { path: "team/Other Dir/SKILL.md", content: std.bytes.of_str("---\nname: other\ndescription: Other\n---\n") },
+        mcpx.AssetFile { path: "bad/SKILL.md", content: std.bytes.of_str("no frontmatter") },
     ])
     assert std.text.join(got.skills.map { s => s.uri() }, " ") == "skill://acme/tools/good/SKILL.md skill://acme/tools/team/other/SKILL.md"
     assert got.skills[0].files.len() == 2

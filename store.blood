@@ -52,7 +52,7 @@ pub enum ghskills.StoreError {
 
 /// A target's skills, and the commit they are from.
 pub struct ghskills.Served {
-    pub skills: Vec<mcp.Skill>
+    pub skills: Vec<mcpx.Skill>
     pub commit: str
     pub kind: ghskills.RefKind
 }
@@ -93,7 +93,7 @@ priv struct Entry {
     /// `None` until loaded.
     commit: Option<str> = .None
     kind: ghskills.RefKind = .Branch
-    skills: Vec<mcp.Skill> = []
+    skills: Vec<mcpx.Skill> = []
     bytes: u64 = 0
     checked_at: u64 = 0
     used_at: u64 = 0
@@ -152,11 +152,11 @@ pub layer ghskills.Store.Cached(config: ghskills.StoreConfig): ghskills.Store ne
 
     fn find(t: ghskills.Target, who: ghskills.Caller) -> ghskills.Served fails { ghskills.StoreError } {
         let key = t.key()
-        let give_up = mcp.wall_ms() + config.wait_ms
+        let give_up = mcpx.wall_ms() + config.wait_ms
         // Whether this request is counted in `waiting`.
         let counted = false
         loop {
-            let now = mcp.wall_ms()
+            let now = mcpx.wall_ms()
             let plan = std.sync.Shared.with_mutex(state) { mut s => ghskills.plan(config, mut s, t, key, who, now, mut counted) }
             match plan {
                 .Use { served } => {
@@ -185,7 +185,7 @@ pub layer ghskills.Store.Cached(config: ghskills.StoreConfig): ghskills.Store ne
     }
 
     fn refresh_due() -> u64 {
-        let now = mcp.wall_ms()
+        let now = mcpx.wall_ms()
         let due = std.sync.Shared.with_mutex(state) { mut s =>
             let out: Vec<(str, ghskills.Target)> = []
             for key in s.entries.keys_view() {
@@ -286,7 +286,7 @@ priv fn ghskills.load(config: ghskills.StoreConfig, state: std.sync.Shared<std.s
     let from_disk: Option<Outcome> = .None
     if known.is_none() {
         if ghskills.read_snapshot(config, t, key) is .Some((snap, loaded)) {
-            let current = snap.kind is .Tag || mcp.wall_ms() < snap.checked_at + config.refresh_ms
+            let current = snap.kind is .Tag || mcpx.wall_ms() < snap.checked_at + config.refresh_ms
             let found = Outcome.New { commit: snap.commit.clone(), kind: snap.kind, loaded, checked_at: snap.checked_at }
             if current { return found }
             known = .Some(Had { commit: snap.commit.clone(), kind: snap.kind })
@@ -298,7 +298,7 @@ priv fn ghskills.load(config: ghskills.StoreConfig, state: std.sync.Shared<std.s
         .Ok(.Same) => {
             // The disk's skills are current: they're as good as new ones.
             if from_disk is .Some(.New { commit, kind, loaded, .. }) {
-                return Outcome.New { commit: commit.clone(), kind, loaded: loaded.clone(), checked_at: mcp.wall_ms() }
+                return Outcome.New { commit: commit.clone(), kind, loaded: loaded.clone(), checked_at: mcpx.wall_ms() }
             }
             Outcome.Same
         },
@@ -318,10 +318,10 @@ priv fn ghskills.load(config: ghskills.StoreConfig, state: std.sync.Shared<std.s
 
 /// Asks GitHub where `t` is, and clones it unless it's still at the known commit.
 priv fn ghskills.fetch(config: ghskills.StoreConfig, state: std.sync.Shared<std.sync.Mutex<State>>, t: ghskills.Target, key: str, known: Option<Had>, who: ghskills.Caller) -> Outcome needs { ghskills.Git, std.sys.Fs, std.sys.Clock, std.Log } fails { ghskills.StoreError } {
-    let started = mcp.wall_ms()
+    let started = mcpx.wall_ms()
     let at = ghskills.Git.resolve(t) catch { e => fail ghskills.StoreError.Git { error: e } }
     if known is .Some(h) && h.commit == at.commit {
-        ghskills.touch_snapshot(config, key, mcp.wall_ms())
+        ghskills.touch_snapshot(config, key, mcpx.wall_ms())
         return Outcome.Same
     }
     let n = std.sync.Shared.with_mutex(state) { mut s =>
@@ -340,7 +340,7 @@ priv fn ghskills.fetch(config: ghskills.StoreConfig, state: std.sync.Shared<std.
             std.Log.log(.Info, "ghskills.store", "A skill can't be served", [.Str("request_id", ghskills.or_dash(who.request_id)), .Str("target", t.show()), .Str("reason", why)])
         }
         if loaded.skills.is_empty() { fail ghskills.GitError.NoSkills { what: t.show() } }
-        let checked_at = mcp.wall_ms()
+        let checked_at = mcpx.wall_ms()
         let (files, bytes) = ghskills.tree_size("${made}/skills")?
         let snap = Snapshot { owner: t.owner.clone(), repo: t.repo.clone(), ref: t.ref.clone(), kind: at.kind, commit: commit.clone(), checked_at, files, bytes }
         std.sys.Fs.write_atomic("${made}/snapshot.json", std.bytes.of_str(std.json.encode(snap)).view_of())?
@@ -358,7 +358,7 @@ priv fn ghskills.fetch(config: ghskills.StoreConfig, state: std.sync.Shared<std.
 
 /// Records how a load ended, and gives the target back.
 priv fn ghskills.settle(config: ghskills.StoreConfig, state: std.sync.Shared<std.sync.Mutex<State>>, key: str, ended: Result<Outcome, ghskills.StoreError>) needs { std.sys.Clock } {
-    let now = mcp.wall_ms()
+    let now = mcpx.wall_ms()
     std.sync.Shared.with_mutex(state) { mut s =>
         let .Some(e) = s.entries.remove(key) else { return }
         e.busy = false

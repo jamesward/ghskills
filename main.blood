@@ -5,14 +5,14 @@ namespace ghskills
 pub const ghskills.VERSION: str = "0.1.0"
 
 /// The server every repository's is made from.
-pub fn ghskills.server() -> mcp.Server {
-    mcp.Server { info: mcp.Implementation { name: "ghskills", version: ghskills.VERSION } }
+pub fn ghskills.server() -> mcpx.Server {
+    mcpx.Server { info: mcp.Implementation { name: "ghskills", version: ghskills.VERSION } }
 }
 
 /// The HTTP settings: any `Host` (it's a public server behind a router), and a pattern for
 /// every repository's path. Workers wait for fetches, up to `StoreConfig.max_waiting` of them.
-pub fn ghskills.http_config() -> mcp.HttpConfig {
-    mcp.HttpConfig { path: ghskills.REPO_PATH, more_paths: [ghskills.REF_PATH], workers: 16, reactors: 4, allowed_hosts: ["*"] }
+pub fn ghskills.http_config() -> mcpx.HttpConfig {
+    mcpx.HttpConfig { path: ghskills.REPO_PATH, more_paths: [ghskills.REF_PATH], workers: 16, reactors: 4, allowed_hosts: ["*"] }
 }
 
 /// How often the branches in use are looked over for those due a refresh.
@@ -52,14 +52,14 @@ pub fn main() -> u8 {
                     githttp.Transport.Live(githttp.HttpConfig {}),
                     ghskills.Git.Http(ghskills.GitConfig {}),
                     ghskills.Store.Cached(store),
-                    mcp.Sessions.Memory,
-                    mcp.Tools.None,
-                    mcp.Resources.None,
-                    mcp.Prompts.None,
-                    mcp.Completions.None,
-                    mcp.Events.None,
-                    mcp.Webhooks.None,
-                    mcp.TokenVerifier.None,
+                    mcpx.Sessions.Memory,
+                    mcpx.Tools.None,
+                    mcpx.Resources.None,
+                    mcpx.Prompts.None,
+                    mcpx.Completions.None,
+                    mcpx.Events.None,
+                    mcpx.Webhooks.None,
+                    mcpx.TokenVerifier.None,
                     ghskills.Repositories(store.refresh_ms),
                     ghskills.Routes(store.refresh_ms),
                 } {
@@ -69,7 +69,7 @@ pub fn main() -> u8 {
                     std.Log.log(.Info, "ghskills", "ghskills starting", [.Uint("port", port), .Str("version", ghskills.VERSION), .Str("cache_dir", store.dir), .Uint("refresh_ms", store.refresh_ms), .Uint("repositories_on_disk", s.on_disk)])
                     scope {
                         let refreshing = fork { ghskills.refresher(TICK_MS) }
-                        mcp.serve_http_with(ghskills.server(), ghskills.http_config(), .None, listener)
+                        mcpx.serve_http_with(ghskills.server(), ghskills.http_config(), .None, listener)
                         std.tasks.Task.cancel(move refreshing)
                     }
                 }

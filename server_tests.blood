@@ -138,10 +138,10 @@ test "store: requests for one repository at once share a clone" {
 }
 
 /// What a client sees, one line per step.
-priv fn session(port: u16) -> Vec<str> needs { mcp.ClientIo } fails { mcp.ClientError } {
+priv fn session(port: u16) -> Vec<str> needs { mcpx.ClientIo } fails { mcpx.ClientError } {
     let out: Vec<str> = []
     for path in ["/acme/tools", "/Acme/Tools/feature/x"] {
-        let c = mcp.Client.connect(mcp.ClientConfig { url: "http://localhost:${port}${path}" })?
+        let c = mcpx.Client.connect(mcpx.ClientConfig { url: "http://localhost:${port}${path}" })?
         defer c.close()
         for e in c.list_skills()? {
             out.push("${e.uri} ${e.description()}")
@@ -191,24 +191,24 @@ test "server: a repository's skills at its path, over HTTP" {
             FileLog("${dir}/log"),
             FakeGitHub(dir),
             ghskills.Store.Cached(config),
-            mcp.Sessions.Memory,
-            mcp.Tools.None,
-            mcp.Resources.None,
-            mcp.Prompts.None,
-            mcp.Completions.None,
-            mcp.Events.None,
-            mcp.Webhooks.None,
-            mcp.TokenVerifier.None,
+            mcpx.Sessions.Memory,
+            mcpx.Tools.None,
+            mcpx.Resources.None,
+            mcpx.Prompts.None,
+            mcpx.Completions.None,
+            mcpx.Events.None,
+            mcpx.Webhooks.None,
+            mcpx.TokenVerifier.None,
             ghskills.Repositories(config.refresh_ms),
             ghskills.Routes(config.refresh_ms),
         } {
-            let listener = mcp.listen_local(0)?
+            let listener = mcpx.listen_local(0)?
             defer std.sys.Net.close_quiet(move listener)
             let port = std.sys.Net.local_port(listener)?
             let (seen, missing, cached, over, bad, health, home, pages) = scope {
-                let server = fork { mcp.serve_http_with(ghskills.server(), ghskills.http_config(), .None, listener) }
+                let server = fork { mcpx.serve_http_with(ghskills.server(), ghskills.http_config(), .None, listener) }
                 defer std.tasks.Task.cancel(move server)
-                let seen = provide { mcp.InputHandler.None, http.TlsNone, http.DnsLookup } { try session(port) }
+                let seen = provide { mcpx.InputHandler.None, http.TlsNone, http.DnsLookup } { try session(port) }
                 let missing = post(port, "/acme/missing")?
                 let cached = post(port, "/acme/tools")?
                 let _ = post(port, "/acme/third")?
