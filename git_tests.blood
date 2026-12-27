@@ -131,14 +131,14 @@ test "git: what githttp's errors mean" {
 }
 
 test "git: refs are compared whole, and a branch comes before a tag" {
-    let a = githttp.ObjectId.parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") ?? return assert false
-    let b = githttp.ObjectId.parse("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") ?? return assert false
-    let c = githttp.ObjectId.parse("cccccccccccccccccccccccccccccccccccccccc") ?? return assert false
-    let listed: Vec<githttp.Ref> = [githttp.Ref { name: "refs/heads/x/refs/heads/v1", id: a.clone() }, githttp.Ref { name: "refs/tags/v1", id: b.clone(), peeled: .Some(c.clone()) }]
-    assert ghskills.pick_ref(listed, "v1") == .Some(ghskills.Resolved { commit: c.hex(), kind: .Tag })
-    listed.push(githttp.Ref { name: "refs/heads/v1", id: a.clone() })
-    assert ghskills.pick_ref(listed, "v1") == .Some(ghskills.Resolved { commit: a.hex(), kind: .Branch })
-    assert ghskills.pick_ref([githttp.Ref { name: "HEAD", id: c.clone() }], "") == .Some(ghskills.Resolved { commit: c.hex(), kind: .Branch })
+    let a = git.Oid.try_from_hex("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") ?? return assert false
+    let b = git.Oid.try_from_hex("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") ?? return assert false
+    let c = git.Oid.try_from_hex("cccccccccccccccccccccccccccccccccccccccc") ?? return assert false
+    let listed: Vec<githttp.Ref> = [githttp.Ref { name: "refs/heads/x/refs/heads/v1", id: a }, githttp.Ref { name: "refs/tags/v1", id: b, peeled: .Some(c) }]
+    assert ghskills.pick_ref(listed, "v1") == .Some(ghskills.Resolved { commit: c.to_hex(), kind: .Tag })
+    listed.push(githttp.Ref { name: "refs/heads/v1", id: a })
+    assert ghskills.pick_ref(listed, "v1") == .Some(ghskills.Resolved { commit: a.to_hex(), kind: .Branch })
+    assert ghskills.pick_ref([githttp.Ref { name: "HEAD", id: c }], "") == .Some(ghskills.Resolved { commit: c.to_hex(), kind: .Branch })
     assert ghskills.pick_ref([], "") == .None
 }
 

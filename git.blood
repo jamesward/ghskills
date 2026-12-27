@@ -67,7 +67,7 @@ pub layer ghskills.Git.Http(config: ghskills.GitConfig): ghskills.Git needs { gi
     }
 
     fn export(t: ghskills.Target, commit: str, out: str) fails { ghskills.GitError, std.sys.IoError } {
-        let id = githttp.ObjectId.parse(commit) ?? fail ghskills.GitError.Failed { reason: "${commit} isn't a commit id" }
+        let id = git.Oid.try_from_hex(commit) ?? fail ghskills.GitError.Failed { reason: "${commit} isn't a commit id" }
         let files = try {
             let remote = ghskills.remote(config, t)?
             githttp.read_subtree(remote, id, githttp.Path.parse("skills")?)?
@@ -111,10 +111,10 @@ pub fn ghskills.remove_quietly(path: str) needs { std.sys.Fs } {
 pub fn ghskills.pick_ref(refs: [githttp.Ref], ref: str) -> Option<ghskills.Resolved> {
     let branch = if ref.is_empty() { "HEAD" } else { "refs/heads/${ref}" }
     // A prefix also lists refs that start with it, so the whole name is compared.
-    if githttp.find_ref(refs, branch) is .Some(r) { return .Some(ghskills.Resolved { commit: r.target().hex(), kind: .Branch }) }
+    if githttp.find_ref(refs, branch) is .Some(r) { return .Some(ghskills.Resolved { commit: r.target().to_hex(), kind: .Branch }) }
     if ref.is_empty() { return .None }
     let tag = githttp.find_ref(refs, "refs/tags/${ref}") ?? return .None
-    .Some(ghskills.Resolved { commit: tag.target().hex(), kind: .Tag })
+    .Some(ghskills.Resolved { commit: tag.target().to_hex(), kind: .Tag })
 }
 
 /// Whether `path`, from a repository, stays where it's put: relative, and no segment that is
