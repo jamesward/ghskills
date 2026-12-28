@@ -18,7 +18,7 @@ blood pkg fetch && blood check && blood lint && blood test && blood build ghskil
 
 - `PORT=18080 CACHE_DIR=/tmp/ghskills-dev bin/ghskills` serves it. It reads GitHub.
 - Tests need `git` but no network or Docker: `git_tests.blood` serves repositories it makes on disk over loopback with `git upload-pack` (`githttp.testing`, a test dependency); `server_tests.blood` runs the store and the whole server over loopback with a stand-in for GitHub. The server itself doesn't need `git`.
-- The server for each path is chosen by blood-mcp's `mcpx.Servers`. Fix protocol bugs in blood-mcp, with a test there, then run `blood pkg update mcp` here.
+- The server for each path is chosen by blood-mcp's `mcpx.Servers`. Fix protocol bugs in blood-mcp, with a test there, then run `blood pkg update mcpx` here.
 
 | File | What |
 |---|---|

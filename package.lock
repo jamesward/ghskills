@@ -117,8 +117,8 @@ Lock {
       url: "https://github.com/jamesward/blood-mcp"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "0928bdf658e48e068e1c030f32f9a1fa57df5115"
-      hash: "blake3:780e492c3962cf07b2d0ead835170b6012246603752f69c6978e19dc7ed02c6e"
+      commit: "b0a5c2569c4ff8b444f88229af19ec18fffe286f"
+      hash: "blake3:28012dbdde8bc2621e0804c830ebef51617fb30d0d77f098c8060f2f7cc551be"
       deps: ["http", "http.tls", "jose", "jsonrpc", "mcp", "yaml"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     }
