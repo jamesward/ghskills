@@ -26,6 +26,10 @@ pub struct ghskills.StoreConfig {
     /// The most requests that may be waiting for GitHub or the disk at once. The rest of the
     /// server's workers answer what is in memory.
     pub max_waiting: u64 = 8
+    /// The most of them that fetch from GitHub at once: what one fetch holds is bounded by
+    /// `GitConfig` (`ghskills.remote`), and this bounds them together. The rest wait, up to
+    /// `wait_ms`.
+    pub max_fetching: u64 = 2
     /// How long a request waits for another one that is loading the same target.
     pub wait_ms: u64 = 120_000
     /// The repositories one client may have fetched per window (see `ghskills.Budget`).
@@ -119,6 +123,8 @@ priv struct State {
     spent: ghskills.Spent = ghskills.Spent {}
     /// Requests waiting for GitHub or the disk.
     waiting: u64 = 0
+    /// Of them, those fetching from GitHub.
+    fetching: u64 = 0
     /// Names the next directory in `work/`.
     next_work: u64 = 0
 }
@@ -322,6 +328,8 @@ priv fn ghskills.load(config: ghskills.StoreConfig, state: std.sync.Shared<std.s
 /// Asks GitHub where `t` is, and clones it unless it's still at the known commit.
 priv fn ghskills.fetch(config: ghskills.StoreConfig, state: std.sync.Shared<std.sync.Mutex<State>>, t: ghskills.Target, key: str, known: Option<Had>, who: ghskills.Caller) -> Outcome needs { ghskills.Git, std.sys.Fs, std.sys.Clock, std.Log } fails { ghskills.StoreError } {
     let started = mcpx.wall_ms()
+    ghskills.start_fetch(config, state)?
+    defer ghskills.end_fetch(state)
     let at = ghskills.Git.resolve(t) catch { e => fail ghskills.StoreError.Git { error: e } }
     if known is .Some(h) && h.commit == at.commit {
         ghskills.touch_snapshot(config, key, mcpx.wall_ms())
@@ -357,6 +365,25 @@ priv fn ghskills.fetch(config: ghskills.StoreConfig, state: std.sync.Shared<std.
         std.sys.IoError { kind, path } => fail ghskills.StoreError.Disk { reason: "${std.text.show(kind)} at ${path}" },
         e => fail ghskills.StoreError.Git { error: e },
     }
+}
+
+/// Waits, up to `wait_ms`, for one of the `max_fetching` places.
+priv fn ghskills.start_fetch(config: ghskills.StoreConfig, state: std.sync.Shared<std.sync.Mutex<State>>) needs { std.sys.Clock } fails { ghskills.StoreError } {
+    let give_up = mcpx.wall_ms() + config.wait_ms
+    loop {
+        let got = std.sync.Shared.with_mutex(state) { mut s =>
+            if s.fetching >= config.max_fetching { return false }
+            s.fetching += 1
+            true
+        }
+        if got { return }
+        if mcpx.wall_ms() > give_up { fail ghskills.StoreError.Busy }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}
+
+priv fn ghskills.end_fetch(state: std.sync.Shared<std.sync.Mutex<State>>) {
+    std.sync.Shared.with_mutex(state) { mut s => s.fetching -= 1 }
 }
 
 /// Records how a load ended, and gives the target back.

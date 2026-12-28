@@ -97,10 +97,16 @@ pub layer ghskills.Git.Http(config: ghskills.GitConfig): ghskills.Git needs { gi
     }
 }
 
-/// `t`'s repository, its capabilities checked.
+/// `t`'s repository, its capabilities checked. What one fetch may hold follows `max_bytes`:
+/// no response, or pack inflated, of more than twice it, and no object larger than it.
 priv fn ghskills.remote(config: ghskills.GitConfig, t: ghskills.Target) -> githttp.Remote needs { githttp.Transport } fails { githttp.Error } {
-    let limits = githttp.Limits { max_files: config.max_files, max_total_bytes: config.max_bytes }
+    let limits = ghskills.limits_of(config)
     githttp.connect(githttp.Repo.parse("${config.base}${t.owner}/${t.repo}.git")?, limits)?
+}
+
+pub fn ghskills.limits_of(config: ghskills.GitConfig) -> githttp.Limits {
+    let twice = config.max_bytes * 2
+    githttp.Limits { max_response_bytes: twice, max_inflated_bytes: twice, max_object_bytes: config.max_bytes, max_files: config.max_files, max_total_bytes: config.max_bytes }
 }
 
 /// What a githttp error means here. A missing or private repository is "not there", and so is

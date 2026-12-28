@@ -172,6 +172,26 @@ test "store: requests for one repository at once share a clone" {
     }
 }
 
+test "store: fetches from GitHub wait for one of `max_fetching` places" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let dir = tmp.path()
+        put(dir, "commit", "c1")?
+        // With no place, nothing is fetched.
+        provide { FakeGitHub(dir), ghskills.Store.Cached(ghskills.StoreConfig { dir: "${dir}/none", max_fetching: 0, wait_ms: 50 }) } {
+            assert asked("/a/b").starts_with("too many repositories are being fetched")
+            assert text(dir, "clones") == ""
+        }
+        // With one, fetches take turns, and each gives its place back.
+        provide { FakeGitHub(dir), ghskills.Store.Cached(ghskills.StoreConfig { dir: "${dir}/one", max_fetching: 1 }) } {
+            let got = std.tasks.par_map(["/a/one", "/a/two", "/a/three", "/a/four"]) { p => asked(p) }
+            assert got == ["a/one at c1", "a/two at c1", "a/three at c1", "a/four at c1"]
+            assert text(dir, "clones") == "++++"
+        }
+    }
+}
+
 /// What a client sees, one line per step.
 priv fn session(port: u16) -> Vec<str> needs { mcpx.ClientIo } fails { mcpx.ClientError } {
     let out: Vec<str> = []

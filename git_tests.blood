@@ -125,6 +125,13 @@ test "git: a skills/ directory over the limits isn't read" {
     }
 }
 
+test "git: what one fetch may hold follows max_bytes" {
+    let l = ghskills.limits_of(ghskills.GitConfig { max_bytes: 1_000 })
+    assert (l.max_response_bytes, l.max_inflated_bytes, l.max_object_bytes, l.max_total_bytes) == (2_000, 2_000, 1_000, 1_000)
+    // githttp's own bounds on paths stay.
+    assert (l.max_path_bytes, l.max_segment_bytes) == (githttp.Limits {}.max_path_bytes, githttp.Limits {}.max_segment_bytes)
+}
+
 test "git: what githttp's errors mean" {
     let t = ghskills.Target { owner: "a", repo: "b" }
     assert ghskills.git_failure(t, .Missing(.Repository { url: "u" })) is .NotFound { .. }
