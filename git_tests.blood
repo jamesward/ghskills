@@ -4,7 +4,8 @@ namespace ghskills
 
 /// Makes `acme/tools.git` in `root`: a `main` with one skill, a symbolic link out of the
 /// repository, and a file outside `skills/`; an annotated tag `v1` before the second skill; a
-/// branch `feature/x`, and one `bare` without `skills/`, and one `big` with a file of 300 KB.
+/// branch `feature/x`, and one `bare` without `skills/`, one `big` with a file of 300 KB, and
+/// one `long` with a file 1,250 bytes deep.
 priv fn make_repo(root: str) needs { std.sys.Process, std.sys.Fs } fails { githttp.testing.ScriptFailed } {
     let dir = "${root}/acme/tools.git"
     githttp.testing.init(dir)?
@@ -19,6 +20,7 @@ mkdir skills/two && printf -- '---\nname: two\ndescription: Two\n---\n' > skills
 git add -A && git commit -qm two && git branch feature/x
 git checkout -q -b bare && git rm -rq skills && git commit -qm bare && git checkout -q main
 git checkout -q -b big && head -c 300000 /dev/urandom > skills/one/blob && git add -A && git commit -qm big && git checkout -q main
+n=$$(printf '%0200d' 0) && d=skills/one/$$n/$$n/$$n/$$n/$$n/$$n && git checkout -q -b long && mkdir -p $$d && echo x > $$d/f && git add -A && git commit -qm long && git checkout -q main
 """
 
 /// The commit `what` names in `acme/tools.git`.
@@ -118,6 +120,8 @@ test "git: a skills/ directory over the limits isn't read" {
         // `main` needs two directories, `one` and `two`, counted before anything is written.
         assert against(root, ghskills.GitConfig { max_dirs: 1 }, ["/acme/tools"])? == ["too large"]
         assert against(root, ghskills.GitConfig { max_dirs: 2 }, ["/acme/tools"])? != ["too large"]
+        // A path over githttp's 1,024 bytes is refused before any of it is fetched.
+        assert against(root, ghskills.GitConfig {}, ["/acme/tools/long"])? == ["too large"]
     }
 }
 

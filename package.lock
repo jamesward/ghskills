@@ -36,7 +36,7 @@ Lock {
       url: "https://github.com/jamesward/blood-githttp"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "9412026c28f4fb144e4bd1ab27580663035e099b"
+      commit: "15a32d6b57e9fd7c4ea26c41690accd36b0c83e6"
       hash: "blake3:b6b91be7de573bdd8ea786128a6a0dc9c95bdf879c5b4bdbcca8f262242b8e01"
       path: "testing"
       deps: ["http"]
