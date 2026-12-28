@@ -72,10 +72,6 @@ pub fn ghskills.load_files(t: ghskills.Target, files: Vec<mcpx.AssetFile>) -> gh
             if path == "SKILL.md" { manifest = std.text.from_utf8_lossy(f.content) }
             mine.push(mcpx.SkillFile { path, content: f.content.clone() })
         }
-        if ghskills.has_alias(manifest) {
-            out.skipped.push("skills/${root}: its frontmatter uses a YAML alias")
-            continue
-        }
         // Spent whether or not the skill passes: the copy was made.
         served_bytes += size
         served_files += count
@@ -110,28 +106,3 @@ priv fn ghskills.named_root(root: str, manifest: str) -> str {
     }
 }
 
-/// Whether the frontmatter of `manifest` refers to a YAML anchor. `mcpx` writes an alias's
-/// target out again at each use, so a few hundred bytes of them can fill the memory.
-priv fn ghskills.has_alias(manifest: str) -> bool {
-    let lines = manifest.lines()
-    let body: Vec<str> = []
-    for i in 1..lines.len() {
-        if lines[i].trim_end() == "---" { break }
-        body.push(lines[i].clone())
-    }
-    let text = std.text.join(body, "\n")
-    // Longer, or not YAML: `mcpx` refuses it before it expands anything.
-    if text.len() > 65_536 { return false }
-    let doc = (try yaml.parse(text)).ok() ?? return false
-    let todo: Vec<yaml.NodeId> = []
-    if doc.root_id() is .Some(root) { todo.push(root) }
-    while (try todo.pop()).ok() is .Some(id) {
-        if doc.kind(id) is .Alias { return true }
-        let c = doc.first_child(id)
-        while c is .Some(child) {
-            todo.push(child)
-            c = doc.next_child(id, child)
-        }
-    }
-    false
-}

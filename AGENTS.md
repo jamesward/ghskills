@@ -46,7 +46,7 @@ Things to keep true:
 
 Anyone can put anything in a public repository, and anyone can call the server. Keep:
 
-- `loader.blood`: a `SKILL.md` over 256 KiB isn't parsed; frontmatter with a YAML alias is refused before `mcpx` sees it (`mcpx` expands aliases); all skills together hold at most 32 MiB and 10,000 files (nested skills serve a file more than once), measured before anything is copied.
+- `loader.blood`: a `SKILL.md` over 256 KiB isn't parsed (`mcpx` refuses frontmatter over 64 KiB, or over 256 KiB once its YAML aliases are expanded); all skills together hold at most 32 MiB and 10,000 files (nested skills serve a file more than once), measured before anything is copied.
 - `store.blood`: the entry just loaded stays in memory whatever its size (else `find` reloads it forever), and a refused request leaves no entry.
 - `main.blood`: request bodies are at most 64 KiB (`MAX_BODY`).
 - Safe as reviewed: ref, owner and path parsing; the HTML pages' escaping and headers; symbolic links and tree names; pack and zlib limits in blood-githttp.
