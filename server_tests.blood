@@ -123,6 +123,40 @@ test "store: the least recently used snapshots go when the disk or memory is ful
     }
 }
 
+test "store: skills larger than the memory limit are served, not loaded over and over" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Test, std.Log.Null } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let dir = tmp.path()
+        put(dir, "commit", "c1")?
+        provide { FakeGitHub(dir), ghskills.Store.Cached(ghskills.StoreConfig { dir: "${dir}/cache", memory_bytes: 10 }) } {
+            assert asked("/a/b") == "a/b at c1"
+            assert text(dir, "clones") == "+"
+        }
+    }
+}
+
+test "store: a refused request leaves nothing in memory" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Test, std.Log.Null } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let dir = tmp.path()
+        put(dir, "commit", "c1")?
+        // Past 10,000 entries the oldest go: refused ones must not count.
+        let config = ghskills.StoreConfig { dir: "${dir}/cache", budget: ghskills.Budget { fetches: 1 } }
+        provide { FakeGitHub(dir), ghskills.Store.Cached(config) } {
+            assert asked("/a/b") == "a/b at c1"
+            for i in 0..10_001 {
+                assert asked("/a/n${i}").starts_with("too many new repositories")
+            }
+            // Another client's load trims the memory.
+            let other = ghskills.Caller { client: "5.6.7.8" }
+            assert (try ghskills.Store.find(ghskills.Target { owner: "a", repo: "c" }, other)).is_ok()
+            assert ghskills.Store.stats().in_memory == 2
+        }
+    }
+}
+
 test "store: requests for one repository at once share a clone" {
     provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, std.Log.Null } {
         let tmp = std.r#test.TempDir.new()?

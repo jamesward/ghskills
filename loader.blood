@@ -6,9 +6,17 @@ pub struct ghskills.Loaded {
     pub skills: Vec<mcpx.Skill>
     /// Why each skill that isn't served can't be.
     pub skipped: Vec<str>
-    /// The size of the served files.
+    /// The size of the served files and frontmatter.
     pub bytes: u64
 }
+
+/// The longest `SKILL.md` that is read: parsing one costs many times its size.
+pub const ghskills.MAX_MANIFEST_BYTES: u64 = 262_144
+
+/// The most a repository's skills may add up to. A file is served by every skill above it, so
+/// without this, skills nested in one another would multiply what a repository holds.
+pub const ghskills.MAX_SERVED_BYTES: u64 = 33_554_432
+pub const ghskills.MAX_SERVED_FILES: u64 = 10_000
 
 /// Loads the skills in directory `dir` for `t`: each directory with a `SKILL.md` is one, served
 /// as `skill://owner/repo/<path>`. The repositories aren't ours, so a skill that breaks the
@@ -34,17 +42,43 @@ pub fn ghskills.load_files(t: ghskills.Target, files: Vec<mcpx.AssetFile>) -> gh
     }
     roots.sort()
     let seen: Set<str> = Set.new()
+    // What the skills so far add up to.
+    let served_bytes: u64 = 0
+    let served_files: u64 = 0
     for root in roots {
+        // Measured before anything is copied.
+        let manifest_bytes: u64 = 0
+        let size: u64 = 0
+        let count: u64 = 0
+        for f in files {
+            if !f.path.starts_with("${root}/") { continue }
+            if f.path == "${root}/SKILL.md" { manifest_bytes = f.content.len() }
+            size += f.content.len()
+            count += 1
+        }
+        if manifest_bytes > ghskills.MAX_MANIFEST_BYTES {
+            out.skipped.push("skills/${root}: its SKILL.md is longer than 256 KiB")
+            continue
+        }
+        if served_bytes + size > ghskills.MAX_SERVED_BYTES || served_files + count > ghskills.MAX_SERVED_FILES {
+            out.skipped.push("skills/${root}: the repository's skills add up to too much")
+            continue
+        }
         let mine: Vec<mcpx.SkillFile> = []
         let manifest = ""
-        let size: u64 = 0
         for f in files {
             if !f.path.starts_with("${root}/") { continue }
             let path = f.path[root.len() + 1..f.path.len()].clone()
             if path == "SKILL.md" { manifest = std.text.from_utf8_lossy(f.content) }
-            size += f.content.len()
             mine.push(mcpx.SkillFile { path, content: f.content.clone() })
         }
+        if ghskills.has_alias(manifest) {
+            out.skipped.push("skills/${root}: its frontmatter uses a YAML alias")
+            continue
+        }
+        // Spent whether or not the skill passes: the copy was made.
+        served_bytes += size
+        served_files += count
         let uri = "skill://${t.owner}/${t.repo}/${ghskills.named_root(root, manifest)}"
         if !seen.insert(uri.clone()) {
             out.skipped.push("skills/${root}: another skill is served as ${uri}")
@@ -53,8 +87,8 @@ pub fn ghskills.load_files(t: ghskills.Target, files: Vec<mcpx.AssetFile>) -> gh
         let checked = try mcpx.skill(uri, mine)
         match checked {
             .Ok(s) => {
+                out.bytes += size + s.frontmatter.len()
                 out.skills.push(s)
-                out.bytes += size
             },
             .Err(e) => out.skipped.push("skills/${root}: ${e.message}"),
         }
@@ -74,4 +108,30 @@ priv fn ghskills.named_root(root: str, manifest: str) -> str {
         .Some(at) => "${root[0..at]}/${name}",
         .None => name,
     }
+}
+
+/// Whether the frontmatter of `manifest` refers to a YAML anchor. `mcpx` writes an alias's
+/// target out again at each use, so a few hundred bytes of them can fill the memory.
+priv fn ghskills.has_alias(manifest: str) -> bool {
+    let lines = manifest.lines()
+    let body: Vec<str> = []
+    for i in 1..lines.len() {
+        if lines[i].trim_end() == "---" { break }
+        body.push(lines[i].clone())
+    }
+    let text = std.text.join(body, "\n")
+    // Longer, or not YAML: `mcpx` refuses it before it expands anything.
+    if text.len() > 65_536 { return false }
+    let doc = (try yaml.parse(text)).ok() ?? return false
+    let todo: Vec<yaml.NodeId> = []
+    if doc.root_id() is .Some(root) { todo.push(root) }
+    while (try todo.pop()).ok() is .Some(id) {
+        if doc.kind(id) is .Alias { return true }
+        let c = doc.first_child(id)
+        while c is .Some(child) {
+            todo.push(child)
+            c = doc.next_child(id, child)
+        }
+    }
+    false
 }
