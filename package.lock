@@ -26,8 +26,8 @@ Lock {
       url: "https://github.com/jamesward/blood-githttp"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "9412026c28f4fb144e4bd1ab27580663035e099b"
-      hash: "blake3:1fc713fcb9d8e224c407b96a8a54c1b82bcee78fd667f9a1982467a96e36008a"
+      commit: "15a32d6b57e9fd7c4ea26c41690accd36b0c83e6"
+      hash: "blake3:65b4139a3530f350f994f3be17a95def06fce29edb259c2f95b48a58db180954"
       deps: ["git", "http", "http.tls", "tls"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
     }
@@ -117,8 +117,8 @@ Lock {
       url: "https://github.com/jamesward/blood-mcp"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "b0a5c2569c4ff8b444f88229af19ec18fffe286f"
-      hash: "blake3:28012dbdde8bc2621e0804c830ebef51617fb30d0d77f098c8060f2f7cc551be"
+      commit: "e9600afc0020524aa48cd3d22f3271c1797c3c3b"
+      hash: "blake3:3057e840908866d35b05424a079a8367dec208f08b0d40081eda4b9e50196e29"
       deps: ["http", "http.tls", "jose", "jsonrpc", "mcp", "yaml"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     }

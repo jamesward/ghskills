@@ -51,7 +51,9 @@ Anyone can put anything in a public repository, and anyone can call the server. 
 - `main.blood`: request bodies are at most 64 KiB (`MAX_BODY`).
 - Safe as reviewed: ref, owner and path parsing; the HTML pages' escaping and headers; symbolic links and tree names; pack and zlib limits in blood-githttp.
 
-Still open (2026-12, details are with the owner, not here): memory the MCP session and stream handling in blood-mcp doesn't bound; memory while blood-githttp lists a tree; each request's copy of a repository's skills (`workers` × repository size); the disk limit counts file contents only.
+Bounded since in the libraries: blood-mcp's sessions and streams (`mcpx.HttpConfig.sessions`, defaults), and the path bytes blood-githttp lists (`githttp.Limits`, counted in `max_total_bytes`).
+
+Still open (2026-12, details are with the owner, not here): each request's copy of a repository's skills (`workers` × repository size); the disk limit counts file contents only.
 
 ## Production
 
