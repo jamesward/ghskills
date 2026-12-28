@@ -27,7 +27,7 @@ For example, `http://localhost:8080/jamesward/skills` serves `skill://jamesward/
 | Status | When |
 |---|---|
 | `404` | No such public repository, branch or tag, or no skills in it. Remembered for a minute. |
-| `422` | `skills/` holds more than 32 MiB or 5000 files |
+| `422` | `skills/` holds more than 16 MiB or 5000 files |
 | `429` | The client had more than `CLIENT_FETCH_BUDGET` uncached repositories fetched in 10 minutes |
 | `502` | GitHub can't be read, and nothing is cached |
 | `503` | Too many requests are waiting for fetches |

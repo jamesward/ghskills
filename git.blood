@@ -44,7 +44,7 @@ pub struct ghskills.GitConfig {
     pub base: str = "https://github.com/"
     /// The most files, and bytes, a `skills/` directory may hold.
     pub max_files: u64 = 5_000
-    pub max_bytes: u64 = 33_554_432
+    pub max_bytes: u64 = ghskills.MAX_SERVED_BYTES
     /// The most directories the files may need on disk: each costs a block, and a path of
     /// one-letter names is hundreds of them.
     pub max_dirs: u64 = 5_000

@@ -15,7 +15,7 @@ pub const ghskills.MAX_MANIFEST_BYTES: u64 = 262_144
 
 /// The most a repository's skills may add up to. A file is served by every skill above it, so
 /// without this, skills nested in one another would multiply what a repository holds.
-pub const ghskills.MAX_SERVED_BYTES: u64 = 33_554_432
+pub const ghskills.MAX_SERVED_BYTES: u64 = 16_777_216
 pub const ghskills.MAX_SERVED_FILES: u64 = 10_000
 
 /// Loads the skills in directory `dir` for `t`: each directory with a `SKILL.md` is one, served

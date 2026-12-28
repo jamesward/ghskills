@@ -42,7 +42,7 @@ test "hostile: nested skills can't multiply a repository past the limit" {
         files.push(asset("${dir}/SKILL.md", "---\nname: x\ndescription: d\n---\n"))
         dir = "${dir}/x"
     }
-    files.push(mcpx.AssetFile { path: "${dir}/big", content: zeros(12_000_000) })
+    files.push(mcpx.AssetFile { path: "${dir}/big", content: zeros(6_000_000) })
     let got = loaded(files)
     assert got.skills.len() == 2
     assert got.bytes <= ghskills.MAX_SERVED_BYTES
