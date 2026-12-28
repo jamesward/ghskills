@@ -74,3 +74,6 @@ Deployed to the Heroku app `ghskills` at `ghskills.jamesward.dev`; pushes to `ma
 ## Exceptions
 
 - No scanner-probe detection or client flagging: there's no guard library for Blood, and a probe costs only a `404`.
+- `ghskills.JsonLog` and `log_line`, not pkg/log's `log.Stderr` (`.Json`): that writes to standard error, as `ts`, `msg`, a lower-case `level` and the fields nested under `fields`; ours keeps the stdout lines with top-level `request_id` that the Heroku logs are searched by.
+- `ghskills.level_named`, not pkg/log's `log.Filter.Spec.parse(..).default_level`, which reads the same: depending on `log` means granting it `Clock`, `Fs` and `Stdio` for a level name.
+- `ghskills.ref_ok` adds to `git.refs.is_safe_ref_name` what `git check-ref-format` refuses and it allows: `@`, `@{`, a segment ending `.lock`, a leading `-`, over 244 bytes.
