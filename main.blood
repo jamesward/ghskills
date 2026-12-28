@@ -9,10 +9,14 @@ pub fn ghskills.server() -> mcpx.Server {
     mcpx.Server { info: mcp.Implementation { name: "ghskills", version: ghskills.VERSION } }
 }
 
+/// The largest request body. There are no tools, so requests are small, and what a session
+/// sends is kept in memory.
+pub const ghskills.MAX_BODY: u64 = 65_536
+
 /// The HTTP settings: any `Host` (it's a public server behind a router), and a pattern for
 /// every repository's path. Workers wait for fetches, up to `StoreConfig.max_waiting` of them.
 pub fn ghskills.http_config() -> mcpx.HttpConfig {
-    mcpx.HttpConfig { path: ghskills.REPO_PATH, more_paths: [ghskills.REF_PATH], workers: 16, reactors: 4, allowed_hosts: ["*"] }
+    mcpx.HttpConfig { path: ghskills.REPO_PATH, more_paths: [ghskills.REF_PATH], workers: 16, reactors: 4, allowed_hosts: ["*"], max_body: ghskills.MAX_BODY }
 }
 
 /// How often the branches in use are looked over for those due a refresh.

@@ -178,7 +178,7 @@ pub layer ghskills.Store.Cached(config: ghskills.StoreConfig): ghskills.Store ne
                     let ended = try ghskills.load(config, state, t, key, had, who)
                     // The next turn uses what this left: the skills, or the failure.
                     ghskills.settle(config, state, key, ended)
-                    ghskills.trim(config, state)
+                    ghskills.trim(config, state, key)
                 },
             }
         }
@@ -212,7 +212,7 @@ pub layer ghskills.Store.Cached(config: ghskills.StoreConfig): ghskills.Store ne
             ghskills.settle(config, state, key, ended)
             done += 1
         }
-        if done > 0 { ghskills.trim(config, state) }
+        if done > 0 { ghskills.trim(config, state, "") }
         done
     }
 
@@ -245,7 +245,8 @@ priv fn ghskills.plan(config: ghskills.StoreConfig, mut s: State, t: ghskills.Ta
     e.used_at = now
     if s.disk.remove(key) is .Some(d) { s.disk.insert(key.clone(), OnDisk { bytes: d.bytes, used_at: now }) }
     let plan = ghskills.plan_for(config, mut s, mut e, key, who, now, mut counted)
-    s.entries.insert(key.clone(), e)
+    // A refused request for something unknown leaves nothing behind.
+    if e.commit.is_some() || e.busy || e.error.is_some() { s.entries.insert(key.clone(), e) }
     plan
 }
 
@@ -394,15 +395,16 @@ priv fn ghskills.keep(mut e: Entry, commit: str, kind: ghskills.RefKind, loaded:
 }
 
 /// Drops the least recently used targets past the limits, from memory and from the disk. One
-/// being loaded stays.
-priv fn ghskills.trim(config: ghskills.StoreConfig, state: std.sync.Shared<std.sync.Mutex<State>>) needs { std.sys.Fs, std.Log } {
+/// being loaded stays, and `just_loaded` stays in memory even if it's larger than the limit:
+/// its request reads it next, and would otherwise load it again, forever.
+priv fn ghskills.trim(config: ghskills.StoreConfig, state: std.sync.Shared<std.sync.Mutex<State>>, just_loaded: str) needs { std.sys.Fs, std.Log } {
     let dropped = std.sync.Shared.with_mutex(state) { mut s =>
         let order: Vec<(u64, str)> = []
         let bytes: u64 = 0
         for key in s.entries.keys_view() {
             let .Some(e) = s.entries.get_view(key) else { continue }
             bytes += e.bytes
-            if !e.busy { order.push((e.used_at, key.clone())) }
+            if !e.busy && key != just_loaded { order.push((e.used_at, key.clone())) }
         }
         order.sort_by { (a: (u64, str), b: (u64, str)) -> std.Ordering => a.0.cmp(b.0) }
         for (_, key) in order {

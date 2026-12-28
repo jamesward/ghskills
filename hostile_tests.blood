@@ -1,0 +1,51 @@
+/// What a hostile repository or client can do: the limits.
+namespace ghskills
+
+priv fn asset(path: str, content: str) -> mcpx.AssetFile {
+    mcpx.AssetFile { path: path.clone(), content: std.bytes.of_str(content) }
+}
+
+priv fn loaded(files: Vec<mcpx.AssetFile>) -> ghskills.Loaded {
+    ghskills.load_files(ghskills.Target { owner: "a", repo: "b" }, files)
+}
+
+priv fn zeros(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..n { out.push(0) }
+    out
+}
+
+test "hostile: frontmatter with a YAML alias is left out" {
+    let bomb = "---\nname: x\ndescription: d\nl0: &l0 [a, a]\nl1: [*l0, *l0]\n---\n"
+    let got = loaded([asset("x/SKILL.md", bomb)])
+    assert got.skills.is_empty()
+    assert got.skipped[0].contains("YAML alias")
+    // A `*` in text is no alias.
+    assert loaded([asset("x/SKILL.md", "---\nname: x\ndescription: '*bold* & more'\n---\n")]).skills.len() == 1
+}
+
+test "hostile: a very long SKILL.md is left out unread" {
+    let long = "---\nname: x\ndescription: d\n---\n${"\n".repeat(ghskills.MAX_MANIFEST_BYTES)}"
+    let got = loaded([asset("x/SKILL.md", long)])
+    assert got.skills.is_empty()
+    assert got.skipped[0].contains("longer than 256 KiB")
+}
+
+test "hostile: nested skills can't multiply a repository past the limit" {
+    let files: Vec<mcpx.AssetFile> = []
+    let dir = "x"
+    for _ in 0..5 {
+        files.push(asset("${dir}/SKILL.md", "---\nname: x\ndescription: d\n---\n"))
+        dir = "${dir}/x"
+    }
+    files.push(mcpx.AssetFile { path: "${dir}/big", content: zeros(12_000_000) })
+    let got = loaded(files)
+    assert got.skills.len() == 2
+    assert got.bytes <= ghskills.MAX_SERVED_BYTES
+    assert got.skipped.len() == 3
+}
+
+test "hostile: a request body is held to the limit" {
+    assert ghskills.http_config().max_body == ghskills.MAX_BODY
+    assert ghskills.MAX_BODY == 65_536
+}
