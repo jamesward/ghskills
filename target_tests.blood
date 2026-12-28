@@ -24,6 +24,15 @@ test "target: what isn't a GitHub name, or could be read as an option or a path,
     assert read("/a/b/%zz").starts_with("refused")
 }
 
+test "target: what git.refs.is_safe_ref_name allows but git check-ref-format doesn't is refused too" {
+    for ref in ["-x", "@", "a@{u}", "a/b.lock/c", "a".repeat(245)] {
+        assert git.refs.is_safe_ref_name(ref)
+        assert !ghskills.ref_ok(ref)
+    }
+    assert ghskills.ref_ok("a".repeat(244))
+    assert ghskills.ref_ok("feature/x.lockd")
+}
+
 test "target: each target has its own cache directory" {
     let a = ghskills.target_of("/a/b")?.key()
     assert a.len() == 64
