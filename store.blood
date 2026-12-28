@@ -56,6 +56,8 @@ pub enum ghskills.StoreError {
 
 /// A target's skills, and the commit they are from.
 pub struct ghskills.Served {
+    /// Without their files' bytes (`mcpx.Skill.without_contents`): a request copies these, and
+    /// reads a file's bytes with `Store.read`.
     pub skills: Vec<mcpx.Skill>
     pub commit: str
     pub kind: ghskills.RefKind
@@ -74,6 +76,9 @@ pub shareable service ghskills.Store {
     /// Checks the branches that are due. Answers how many were checked.
     fn refresh_due() -> u64;
     fn stats() -> ghskills.StoreStats;
+    /// The file at `uri` of the skills in memory for the target whose `Target.key` is `key`.
+    /// Copies only that file.
+    fn read(key: str, uri: str) -> Option<mcpx.ResourceContents>;
 }
 
 /// The record beside a snapshot's files, in `snapshot.json`.
@@ -100,6 +105,8 @@ priv struct Entry {
     commit: Option<str> = .None
     kind: ghskills.RefKind = .Branch
     skills: Vec<mcpx.Skill> = []
+    /// `skills` without their files' bytes, which requests copy.
+    listed: Vec<mcpx.Skill> = []
     bytes: u64 = 0
     checked_at: u64 = 0
     used_at: u64 = 0
@@ -233,6 +240,13 @@ pub layer ghskills.Store.Cached(config: ghskills.StoreConfig): ghskills.Store ne
             ghskills.StoreStats { in_memory: loaded, on_disk: s.disk.len(), disk_bytes: ghskills.disk_total(s) }
         }
     }
+
+    fn read(key: str, uri: str) -> Option<mcpx.ResourceContents> {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let e = s.entries.get_view(key) ?? return Option<mcpx.ResourceContents>.None
+            mcpx.read_skill_file(e.skills, uri)
+        }
+    }
 }
 
 priv fn ghskills.disk_total(s: State) -> u64 {
@@ -263,7 +277,7 @@ priv fn ghskills.plan_for(config: ghskills.StoreConfig, mut s: State, mut e: Ent
         // The background refresh comes first; past twice the interval, the request does it.
         let fresh = e.kind is .Tag || now < e.checked_at + config.refresh_ms * 2
         if fresh || e.busy || (!counted && s.waiting >= config.max_waiting) {
-            return Plan.Use { served: ghskills.Served { skills: e.skills.clone(), commit: commit.clone(), kind: e.kind } }
+            return Plan.Use { served: ghskills.Served { skills: e.listed.clone(), commit: commit.clone(), kind: e.kind } }
         }
         if !counted {
             s.waiting += 1
@@ -403,6 +417,7 @@ priv fn ghskills.settle(config: ghskills.StoreConfig, state: std.sync.Shared<std
             .Err(error) => {
                 e.commit = .None
                 e.skills = []
+                e.listed = []
                 e.bytes = 0
                 let gone = error is .Git { error: .NotFound { .. } | .NoSkills { .. } | .TooLarge { .. } }
                 e.retry_at = now + (if gone { config.missing_ms } else { config.failed_ms })
@@ -417,10 +432,22 @@ priv fn ghskills.keep(mut e: Entry, commit: str, kind: ghskills.RefKind, loaded:
     e.commit = .Some(commit.clone())
     e.kind = kind
     e.skills = loaded.skills.clone()
-    e.bytes = loaded.bytes
+    e.listed = []
+    for sk in loaded.skills { e.listed.push(sk.without_contents()) }
+    e.bytes = loaded.bytes + ghskills.listed_bytes(e.listed)
     e.checked_at = checked_at
     e.error = .None
     e.retry_at = 0
+}
+
+/// What skills without their files' bytes hold, near enough, for `memory_bytes`.
+priv fn ghskills.listed_bytes(skills: Vec<mcpx.Skill>) -> u64 {
+    let total: u64 = 0
+    for sk in skills {
+        total += sk.root.len() + sk.frontmatter.len() + sk.name.len() + sk.description.len()
+        for f in sk.files { total += f.path.len() + f.digest.len() + f.mime_type.len() + 64 }
+    }
+    total
 }
 
 /// Drops the least recently used targets past the limits, from memory and from the disk. One

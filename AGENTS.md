@@ -40,7 +40,7 @@ Things to keep true:
 - An error that means "not there" drops the cached skills, and any other keeps serving them, so `git_failure` must not take an outage for a missing repository.
 - A repository's page prints commands to paste into a shell, and a branch may be named `$(reboot)`. Build its URLs with `Target.path`, which percent-encodes the ref, and names with `server_name`.
 - MCP and the page share a URL: blood-mcp answers a `GET` that asks for `text/event-stream`, and `RepoPages` the rest, on the workers.
-- Every request copies its repository's skills out of the memory cache (blood-mcp clones a server's skills per request, and Blood has no shared read-only type to avoid it), so memory use follows `workers` times the size of a repository: 16 × 16 MiB = 256 MiB on the 512 MB Basic dyno, beside the 128 MB memory cache. That is why `MAX_SERVED_BYTES` is 16 MiB; the largest real repository seen, `anthropics/skills`, is 13 MB.
+- Requests don't copy a repository's files. The memory cache keeps each repository's skills twice: whole, and without their files' bytes (`mcpx.Skill.without_contents`, counted in `memory_bytes`). A request's server gets the second (`Store.find`), with `endpoint` set to the `Target.key`; `resources/read` of a skill file then comes to `ghskills.SkillFiles`, which copies that one file out of the cache by `ctx.endpoint` (`Store.read`). So a request holds kilobytes plus at most one file (under `MAX_SERVED_BYTES`), whatever the repository's size. Each read's request runs `Store.find` first, which loads the repository again if it left memory; only one dropped between the two finds the file missing.
 
 ## Hostile input
 
@@ -52,9 +52,9 @@ Anyone can put anything in a public repository, and anyone can call the server. 
 - Disk: a snapshot counts a 4 KiB block for each file and directory as well as its contents (`store.blood` `disk_cost`), and a `skills/` directory whose files need more than 5,000 directories isn't written (`git.blood` `max_dirs`).
 - Safe as reviewed: ref, owner and path parsing; the HTML pages' escaping and headers; symbolic links and tree names; pack and zlib limits in blood-githttp.
 
-Bounded since in the libraries: blood-mcp's sessions and streams (`mcpx.HttpConfig.sessions`, defaults), and the path bytes blood-githttp lists (`githttp.Limits`, counted in `max_total_bytes`).
+Bounded since in the libraries: blood-mcp's sessions and streams (`mcpx.HttpConfig.sessions`, defaults, and `max_streams_per_client`, which counts clients by the last `X-Forwarded-For` hop: `trusted_proxies: 1`, for Heroku's router), and the path bytes blood-githttp lists (`githttp.Limits`, counted in `max_total_bytes`).
 
-Still open (2026-12, details are with the owner, not here): each request's copy of a repository's skills, bounded only by `workers` × `MAX_SERVED_BYTES` (above).
+Bounded since in ghskills: what each request copies of a repository's skills (above; `server_tests.blood` measures it).
 
 ## Production
 

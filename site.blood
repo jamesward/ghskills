@@ -24,10 +24,24 @@ pub layer ghskills.Repositories(refresh_ms: u64): mcpx.Servers needs { ghskills.
         mcpx.Server {
             instructions: "The Agent Skills of the GitHub repository ${t.show()}, from commit ${found.commit}.",
             skills: found.skills,
+            endpoint: t.key(),
             ttl_ms: refresh_ms,
             cache_scope: "public",
             ..base.clone()
         }
+    }
+}
+
+/// The bytes of a skill file, from the skills in memory of the repository whose server answers
+/// (`ctx.endpoint` is its `Target.key`). The servers hold the skills without their bytes, so a
+/// request copies the file it reads, not the whole repository.
+pub layer ghskills.SkillFiles: mcpx.Resources needs { ghskills.Store } {
+    fn list() -> Vec<mcpx.Resource> { [] }
+    fn templates() -> Vec<mcp.Resource.Template> { [] }
+    fn read(ctx: mcpx.Ctx, uri: str) -> Vec<mcpx.ResourceContents> fails { jsonrpc.RpcError } {
+        if ctx.endpoint.is_empty() { fail mcp.resource_not_found(uri) }
+        let c = ghskills.Store.read(ctx.endpoint, uri) ?? fail mcp.resource_not_found(uri)
+        [c]
     }
 }
 

@@ -248,7 +248,7 @@ test "server: a repository's skills at its path, over HTTP" {
             ghskills.Store.Cached(config),
             mcpx.Sessions.Memory,
             mcpx.Tools.None,
-            mcpx.Resources.None,
+            ghskills.SkillFiles,
             mcpx.Prompts.None,
             mcpx.Completions.None,
             mcpx.Events.None,
@@ -326,6 +326,55 @@ test "server: a repository's skills at its path, over HTTP" {
                 if line.contains("Repository fetched") && line.contains("acme/third") { break line.clone() }
             } else { "" }
             assert fetched.contains("\"request_id\":\"req-1\"")
+        }
+    }
+}
+
+/// One repository, at `c1`, whose skill has a file of `bytes` bytes.
+priv layer BigGitHub(bytes: u64): ghskills.Git needs { std.sys.Fs } {
+    fn resolve(_t: ghskills.Target) -> ghskills.Resolved fails { ghskills.GitError } { ghskills.Resolved { commit: "c1", kind: .Tag } }
+    fn export(_t: ghskills.Target, _commit: str, out: str) fails { ghskills.GitError, std.sys.IoError } {
+        std.sys.Fs.make_dir_all("${out}/skills/big")?
+        std.sys.Fs.write("${out}/skills/big/SKILL.md", std.bytes.of_str("---\nname: big\ndescription: Big\n---\n"))?
+        std.sys.Fs.write("${out}/skills/big/data.txt", std.bytes.of_str("x".repeat(bytes)))?
+    }
+}
+
+test "server: what a request copies doesn't grow with the repository; a file read copies that file" {
+    provide { std.sys.Host, std.Log.Null } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let size: u64 = 4_194_304
+        provide {
+            BigGitHub(size),
+            ghskills.Store.Cached(ghskills.StoreConfig { dir: "${tmp.path()}/cache" }),
+            mcpx.Sessions.Memory,
+            mcpx.Tools.None,
+            ghskills.SkillFiles,
+            mcpx.Prompts.None,
+            mcpx.Completions.None,
+            mcpx.Events.None,
+            mcpx.Webhooks.None,
+            ghskills.Repositories(300_000),
+        } {
+            let req = mcpx.ServerRequest { path: "/acme/big", query: "", headers: [] }
+            let list = mcpx.parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"skills/list\"}")?
+            // The first request loads the repository into memory.
+            let _ = mcpx.handle(mcpx.Servers.server(ghskills.server(), req)?, "", 0, list)
+            // Another: its server, as blood-mcp makes one per request, and the answer.
+            let before = std.perf.heap_bytes()
+            let server = mcpx.Servers.server(ghskills.server(), req)?
+            let listed = mcpx.handle(server, "", 0, list)
+            let used = std.perf.heap_bytes() - before
+            assert listed.contains("skill://acme/big/big/SKILL.md")
+            assert used < 262_144
+            // The file's bytes come from the store, for this repository only.
+            let read = mcpx.parse("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"resources/read\",\"params\":{\"uri\":\"skill://acme/big/big/data.txt\"}}")?
+            let got = std.json.Value.parse(mcpx.handle(server, "", 0, read))?
+            let text = got.get("result")?.get("contents")?.at(0)?.get("text")?.as_str() ?? ""
+            assert text.len() == size
+            let other = mcpx.Server { endpoint: "elsewhere", ..server.clone() }
+            assert mcpx.handle(other, "", 0, read).contains("\"error\"")
         }
     }
 }
