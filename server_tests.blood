@@ -104,8 +104,9 @@ test "store: the least recently used snapshots go when the disk or memory is ful
         defer std.r#test.TempDir.close(move tmp)?
         let dir = tmp.path()
         put(dir, "commit", "c1")?
-        // Each snapshot is about 50 bytes.
-        let config = ghskills.StoreConfig { dir: "${dir}/cache", disk_bytes: 120, memory_bytes: 60 }
+        // Each snapshot is about 50 bytes and a block each for its file, its directory and
+        // `snapshot.json`: 12,338 bytes. Two fit.
+        let config = ghskills.StoreConfig { dir: "${dir}/cache", disk_bytes: 30_000, memory_bytes: 60 }
         provide { FakeGitHub(dir), ghskills.Store.Cached(config) } {
             for path in ["/a/one", "/a/two", "/a/one", "/a/three"] {
                 assert asked(path).ends_with("at c1")

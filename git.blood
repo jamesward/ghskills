@@ -45,6 +45,9 @@ pub struct ghskills.GitConfig {
     /// The most files, and bytes, a `skills/` directory may hold.
     pub max_files: u64 = 5_000
     pub max_bytes: u64 = 33_554_432
+    /// The most directories the files may need on disk: each costs a block, and a path of
+    /// one-letter names is hundreds of them.
+    pub max_dirs: u64 = 5_000
 }
 
 pub shareable service ghskills.Git {
@@ -73,6 +76,16 @@ pub layer ghskills.Git.Http(config: ghskills.GitConfig): ghskills.Git needs { gi
             githttp.read_subtree(remote, id, githttp.Path.parse("skills")?)?
         } catch { e => fail ghskills.git_failure(t, e) }
         if files.is_empty() { fail ghskills.GitError.NoSkills { what: t.show() } }
+        // Counted before anything is written.
+        let dirs: Set<str> = Set.new()
+        for f in files {
+            let at: u64 = 0
+            while (try f.path.find_from("/", at)).ok() is .Some(slash) {
+                dirs.insert(f.path[0..slash].clone())
+                if dirs.len() > config.max_dirs { fail ghskills.GitError.TooLarge { what: t.show() } }
+                at = slash + 1
+            }
+        }
         for f in files {
             // githttp refuses such a name itself; this doesn't rely on it.
             if !ghskills.safe_path(f.path) { fail ghskills.GitError.Failed { reason: "the repository holds an unsafe path" } }

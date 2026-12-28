@@ -85,6 +85,8 @@ priv struct Snapshot {
     /// How many files, and bytes, are beside it.
     files: u64
     bytes: u64
+    /// How many directories hold them. Snapshots from before it was kept have `0`.
+    dirs: u64 = 0
 }
 
 /// A target in memory.
@@ -342,13 +344,13 @@ priv fn ghskills.fetch(config: ghskills.StoreConfig, state: std.sync.Shared<std.
         }
         if loaded.skills.is_empty() { fail ghskills.GitError.NoSkills { what: t.show() } }
         let checked_at = mcpx.wall_ms()
-        let (files, bytes) = ghskills.tree_size("${made}/skills")?
-        let snap = Snapshot { owner: t.owner.clone(), repo: t.repo.clone(), ref: t.ref.clone(), kind: at.kind, commit: commit.clone(), checked_at, files, bytes }
+        let (files, dirs, bytes) = ghskills.tree_size("${made}/skills")?
+        let snap = Snapshot { owner: t.owner.clone(), repo: t.repo.clone(), ref: t.ref.clone(), kind: at.kind, commit: commit.clone(), checked_at, files, bytes, dirs }
         std.sys.Fs.write_atomic("${made}/snapshot.json", std.bytes.of_str(std.json.encode(snap)).view_of())?
         let home = ghskills.home_of(config, key)
         std.sys.Fs.remove_tree(home)?
         std.sys.Fs.rename(made, home)?
-        std.sync.Shared.with_mutex(state) { mut s => s.disk.insert(key.clone(), OnDisk { bytes, used_at: checked_at }) }
+        std.sync.Shared.with_mutex(state) { mut s => s.disk.insert(key.clone(), OnDisk { bytes: ghskills.disk_cost(snap), used_at: checked_at }) }
         std.Log.log(.Info, "ghskills.store", "Repository fetched", [.Str("request_id", ghskills.or_dash(who.request_id)), .Str("target", t.show()), .Str("commit", commit), .Uint("skills", loaded.skills.len()), .Uint("bytes", bytes), .Uint("took_ms", checked_at - started)])
         Outcome.New { commit, kind: at.kind, loaded, checked_at }
     } catch {
@@ -448,7 +450,7 @@ priv fn ghskills.open_state(config: ghskills.StoreConfig) -> std.sync.Shared<std
     for e in std.sys.Fs.list(repos)? {
         let home = "${repos}/${e.name}"
         match ghskills.snapshot_at(home) {
-            .Some(snap) => out.insert(e.name.clone(), OnDisk { bytes: snap.bytes, used_at: snap.checked_at }),
+            .Some(snap) => out.insert(e.name.clone(), OnDisk { bytes: ghskills.disk_cost(snap), used_at: snap.checked_at }),
             .None => ghskills.remove_quietly(home),
         }
     }
@@ -461,23 +463,36 @@ priv fn ghskills.snapshot_at(home: str) -> Option<Snapshot> needs { std.sys.Fs }
 }
 
 /// The files and bytes under `dir`.
-priv fn ghskills.tree_size(dir: str) -> (u64, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn ghskills.tree_size(dir: str) -> (u64, u64, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
     let files: u64 = 0
+    let dirs: u64 = 0
     let bytes: u64 = 0
     for e in std.fs_ops.walk_dir(dir)? {
-        if e.is_dir { continue }
+        if e.is_dir {
+            dirs += 1
+            continue
+        }
         files += 1
         bytes += std.sys.Fs.stat(e.path)?.len
     }
-    (files, bytes)
+    (files, dirs, bytes)
+}
+
+/// What a file system's block is taken to be: the least a file or directory costs on disk.
+pub const ghskills.DISK_BLOCK: u64 = 4_096
+
+/// What a snapshot is counted as against `disk_bytes`: its files' contents, and a block for
+/// each file, directory and `snapshot.json`, so that many empty ones aren't free.
+priv fn ghskills.disk_cost(snap: Snapshot) -> u64 {
+    snap.bytes + ghskills.DISK_BLOCK * (snap.files + snap.dirs + 1)
 }
 
 /// The snapshot of `t`, if it's whole.
 priv fn ghskills.read_snapshot(config: ghskills.StoreConfig, t: ghskills.Target, key: str) -> Option<(Snapshot, ghskills.Loaded)> needs { std.sys.Fs } {
     let home = ghskills.home_of(config, key)
     let snap = ghskills.snapshot_at(home) ?? return .None
-    let size = (try ghskills.tree_size("${home}/skills")).ok() ?? return .None
-    if size != (snap.files, snap.bytes) { return .None }
+    let (files, _, bytes) = (try ghskills.tree_size("${home}/skills")).ok() ?? return .None
+    if (files, bytes) != (snap.files, snap.bytes) { return .None }
     let loaded = (try ghskills.load_dir(t, "${home}/skills")).ok() ?? return .None
     if loaded.skills.is_empty() { return .None }
     .Some((snap, loaded))

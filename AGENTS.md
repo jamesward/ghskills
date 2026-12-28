@@ -49,11 +49,12 @@ Anyone can put anything in a public repository, and anyone can call the server. 
 - `loader.blood`: a `SKILL.md` over 256 KiB isn't parsed (`mcpx` refuses frontmatter over 64 KiB, or over 256 KiB once its YAML aliases are expanded); all skills together hold at most 32 MiB and 10,000 files (nested skills serve a file more than once), measured before anything is copied.
 - `store.blood`: the entry just loaded stays in memory whatever its size (else `find` reloads it forever), and a refused request leaves no entry.
 - `main.blood`: request bodies are at most 64 KiB (`MAX_BODY`).
+- Disk: a snapshot counts a 4 KiB block for each file and directory as well as its contents (`store.blood` `disk_cost`), and a `skills/` directory whose files need more than 5,000 directories isn't written (`git.blood` `max_dirs`).
 - Safe as reviewed: ref, owner and path parsing; the HTML pages' escaping and headers; symbolic links and tree names; pack and zlib limits in blood-githttp.
 
 Bounded since in the libraries: blood-mcp's sessions and streams (`mcpx.HttpConfig.sessions`, defaults), and the path bytes blood-githttp lists (`githttp.Limits`, counted in `max_total_bytes`).
 
-Still open (2026-12, details are with the owner, not here): each request's copy of a repository's skills (`workers` × repository size); the disk limit counts file contents only.
+Still open (2026-12, details are with the owner, not here): each request's copy of a repository's skills (`workers` × repository size).
 
 ## Production
 

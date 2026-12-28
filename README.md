@@ -44,7 +44,7 @@ blood build ghskills.main -o bin/ghskills
 | `PORT` | `8080` | |
 | `CACHE_DIR` | `/tmp/ghskills` | The disk cache. One process at a time may use it. |
 | `REFRESH_SECONDS` | `300` | How often a branch in use is checked (at least 10) |
-| `DISK_CACHE_MB` | `1024` | |
+| `DISK_CACHE_MB` | `1024` | Each file and directory counts as at least 4 KiB. |
 | `MEMORY_CACHE_MB` | `128` | |
 | `CLIENT_FETCH_BUDGET` | `30` | Uncached repositories per client in 10 minutes; `0` for no limit |
 | `LOG_LEVEL` | `INFO` | |

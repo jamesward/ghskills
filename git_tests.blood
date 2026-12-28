@@ -115,6 +115,9 @@ test "git: a skills/ directory over the limits isn't read" {
         make_repo(root)?
         assert against(root, ghskills.GitConfig { max_bytes: 100_000 }, ["/acme/tools/big", "/acme/tools/v1"])? == ["too large", "skills/one/SKILL.md"]
         assert against(root, ghskills.GitConfig { max_files: 1 }, ["/acme/tools"])? == ["too large"]
+        // `main` needs two directories, `one` and `two`, counted before anything is written.
+        assert against(root, ghskills.GitConfig { max_dirs: 1 }, ["/acme/tools"])? == ["too large"]
+        assert against(root, ghskills.GitConfig { max_dirs: 2 }, ["/acme/tools"])? != ["too large"]
     }
 }
 
