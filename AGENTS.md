@@ -61,10 +61,11 @@ Bounded since in ghskills: what each request copies of a repository's skills (ab
 Deployed to the Heroku app `ghskills` at `ghskills.jamesward.dev`; pushes to `main` deploy it. The page at `/` shows the URL from the `Host` and `X-Forwarded-Proto` headers, so it needs no setting. For Heroku:
 
 - Buildpack: `https://github.com/jamesward/buildpack-blood`. `Procfile`: `web: bin/ghskills`. No `git` is needed at run time.
+- HTTPS to GitHub goes through pkg/tls's pure-Blood `tls.Unaudited`, provided once in `main` (before Blood 0.0.27 pkg/http used the same code without naming it). The tests serve git over plain HTTP and provide `tls.Disabled`.
 - Heroku blocks io_uring, so the reactors run on epoll there (pkg/http falls back by itself).
 - A dyno's disk is emptied when it restarts, so there the disk cache only helps while the dyno runs.
 - Logs are one JSON object per line on stdout (`ghskills.JsonLog`), with `request_id` from `X-Request-ID` on the request's line and on those of a fetch it caused.
-- The guard is a budget on the only costly work, fetching a repository that isn't cached: `CLIENT_FETCH_BUDGET` per client (the last `X-Forwarded-For` hop) in 10 minutes, then `429`. At most 8 requests wait for fetches at once, and 2 of them fetch from GitHub (`StoreConfig.max_fetching`), each holding no response or inflated pack over twice `MAX_SERVED_BYTES` (`git.blood` `limits_of`).
+- The guard is a budget on the only costly work, fetching a repository that isn't cached: a token bucket per client (the last `X-Forwarded-For` hop, by `mcpx.forwarded_ip`) from pkg/ratelimit, `CLIENT_FETCH_BUDGET` at once and one back every 10 minutes / `CLIENT_FETCH_BUDGET`, else `429`. At most 8 requests wait for fetches at once, and 2 of them fetch from GitHub (`StoreConfig.max_fetching`), each holding no response or inflated pack over twice `MAX_SERVED_BYTES` (`git.blood` `limits_of`).
 - `log-runtime-metrics` is on.
 
 ## Maintenance routine
@@ -76,4 +77,7 @@ Deployed to the Heroku app `ghskills` at `ghskills.jamesward.dev`; pushes to `ma
 - No scanner-probe detection or client flagging: there's no guard library for Blood, and a probe costs only a `404`.
 - `ghskills.JsonLog` and `log_line`, not pkg/log's `log.Stderr` (`.Json`): that writes to standard error, as `ts`, `msg`, a lower-case `level` and the fields nested under `fields`; ours keeps the stdout lines with top-level `request_id` that the Heroku logs are searched by.
 - `ghskills.level_named`, not pkg/log's `log.Filter.Spec.parse(..).default_level`, which reads the same: depending on `log` means granting it `Clock`, `Fs` and `Stdio` for a level name.
+- `ghskills.Store`, not pkg/cache's `cache.Loading` or `cache.Lru`: it keeps snapshots on disk across restarts, refreshes branches but never tags, keeps serving on an outage but drops a repository that's gone, charges the budget only for a miss that isn't on disk, and bounds the fetches from GitHub.
+- `ghskills.safe_path`, not `std.path.is_normalized`, which allows absolute paths, a leading `..` and `.`.
+- `loader.blood` builds skills with `mcpx.skill`, not pkg/mcp's `mcp.skills`: that refuses the file names with spaces and non-ASCII letters that repositories have (blood-mcp keeps its own for this).
 - `ghskills.ref_ok` adds to `git.refs.is_safe_ref_name` what `git check-ref-format` refuses and it allows: `@`, `@{`, a segment ending `.lock`, a leading `-`, over 244 bytes.

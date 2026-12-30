@@ -28,7 +28,7 @@ For example, `http://localhost:8080/jamesward/skills` serves `skill://jamesward/
 |---|---|
 | `404` | No such public repository, branch or tag, or no skills in it. Remembered for a minute. |
 | `422` | `skills/` holds more than 16 MiB or 5000 files |
-| `429` | The client had more than `CLIENT_FETCH_BUDGET` uncached repositories fetched in 10 minutes |
+| `429` | The client has had its `CLIENT_FETCH_BUDGET` of uncached repositories fetched; one comes back every 10 minutes / `CLIENT_FETCH_BUDGET` |
 | `502` | GitHub can't be read, and nothing is cached |
 | `503` | Too many requests are waiting for fetches (8 wait, 2 fetch at once) |
 
@@ -46,7 +46,7 @@ blood build ghskills.main -o bin/ghskills
 | `REFRESH_SECONDS` | `300` | How often a branch in use is checked (at least 10) |
 | `DISK_CACHE_MB` | `1024` | Each file and directory counts as at least 4 KiB. |
 | `MEMORY_CACHE_MB` | `128` | |
-| `CLIENT_FETCH_BUDGET` | `30` | Uncached repositories per client in 10 minutes; `0` for no limit |
+| `CLIENT_FETCH_BUDGET` | `30` | Uncached repositories a client may have fetched at once, and per 10 minutes after that; `0` for no limit |
 | `LOG_LEVEL` | `INFO` | |
 
 In a browser, `/` says how to add a repository's skills to Claude Code, Claude, VS Code, Kiro and opencode, and a repository's own URL (such as `/anomalyco/blood`, or `/anomalyco/blood/<ref>`) lists its skills with the same steps filled in for it. `GET /health` answers `200` with counts of the cached repositories.
