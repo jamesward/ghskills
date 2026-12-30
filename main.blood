@@ -40,7 +40,7 @@ priv fn ghskills.number(name: str, default: u64, min: u64) -> u64 needs { std.sy
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Unaudited } {
         let level = ghskills.level_named(std.sys.Env.var("LOG_LEVEL") ?? "")
         let port = ghskills.number("PORT", 8080, 1)
         let store = ghskills.StoreConfig {

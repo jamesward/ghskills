@@ -9,44 +9,44 @@ pub struct ghskills.Budget {
     pub window_ms: u64 = 600_000
 }
 
-/// What each client has spent in its current window.
+/// What each client has spent: a token bucket per client (pkg/ratelimit), made at the first
+/// fetch. A client may fetch `fetches` at once, then gets one back every `window_ms / fetches`.
 pub struct ghskills.Spent {
-    pub clients: Map<str, ghskills.Window> = Map.new()
-}
-
-@derive(Copy)
-pub struct ghskills.Window {
-    pub since: u64
-    pub count: u64
+    pub clients: Option<ratelimit.KeyedLimiter<str>> = .None
 }
 
 priv const MAX_CLIENTS: u64 = 10_000
 
 /// Charges `client` for one fetch. When it has none left, answers in how many seconds it will.
 pub fn ghskills.spend(b: ghskills.Budget, mut spent: ghskills.Spent, client: str, now: u64) -> Option<u64> {
-    if b.fetches == 0 { return .None }
-    let w = spent.clients.get(client) ?? ghskills.Window { since: now, count: 0 }
-    if now >= w.since + b.window_ms { w = ghskills.Window { since: now, count: 0 } }
-    if w.count >= b.fetches { return .Some((w.since + b.window_ms - now) / 1_000 + 1) }
-    if spent.clients.len() >= MAX_CLIENTS { ghskills.forget_old(b, mut spent, now) }
-    w.count += 1
-    spent.clients.insert(client.clone(), w)
-    .None
-}
-
-/// Drops the windows that ended; if none did, all of them.
-priv fn ghskills.forget_old(b: ghskills.Budget, mut spent: ghskills.Spent, now: u64) {
-    let live: Map<str, ghskills.Window> = Map.new()
-    for k in spent.clients.keys_view() {
-        if spent.clients.get_view(k) is .Some(w) && now < w.since + b.window_ms { live.insert(k.clone(), w.to_owned()) }
+    if b.fetches == 0 || b.window_ms == 0 { return .None }
+    if spent.clients is .None {
+        let rate = (try ratelimit.Rate.per_period(b.fetches, b.window_ms * 1_000_000)).ok() ?? return .None
+        spent.clients = (try ratelimit.KeyedLimiter.new<str>(ratelimit.KeyedConfig { rate, burst: b.fetches, max_keys: MAX_CLIENTS })).ok()
     }
-    spent.clients = if live.len() < MAX_CLIENTS { live } else { Map.new() }
+    let .Some(lim) = spent.clients.take() else { return .None }
+    let now_ns = now * 1_000_000
+    let decision = match try lim.check(client, now_ns) {
+        .Ok(d) => d,
+        // Every client is still paying back what it fetched: start over, as after a restart.
+        .Err(_) => {
+            lim.clear()
+            (try lim.check(client, now_ns)).ok() ?? .Allowed
+        },
+    }
+    spent.clients = .Some(lim)
+    match decision {
+        .Denied { retry_after_ns } => .Some((retry_after_ns + 999_999_999) / 1_000_000_000),
+        _ => .None,
+    }
 }
 
-/// The client of a request: the last `X-Forwarded-For` hop, which Heroku's router appends (a
-/// client can forge the ones before it). Requests without one share a budget.
+/// The client of a request: its IP address from `X-Forwarded-For`, past the proxies
+/// `http_config` trusts (Heroku's router, which appends the hop; a client can forge the ones
+/// before it), as `mcpx.forwarded_ip` reads it for blood-mcp's own limits. Requests without
+/// one share a budget.
 pub fn ghskills.client_of(forwarded: Option<str>) -> str {
-    let hops = (forwarded ?? "").split(",")
-    let last = hops[hops.len() - 1].trim()
-    if last.is_empty() { "direct" } else { last }
+    let hops = (forwarded ?? "").clone()
+    let ip = mcpx.forwarded_ip([("x-forwarded-for", move hops)], ghskills.http_config().trusted_proxies)
+    if ip.is_empty() { "direct" } else { ip }
 }
