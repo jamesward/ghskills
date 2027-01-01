@@ -8,7 +8,7 @@ Follow the `zen-of-projects` Skill (its "Blood Projects" section). For the Blood
 
 ## MCP
 
-`skills` and `blood-skill`, in `.mcp.json` (enabled in `.claude/settings.json`) and `.kiro/settings/mcp.json`. In Claude Code their tools may be deferred: load them with ToolSearch.
+`skills`, `blood-skill` and `heroku-ops` (a read-only view of the production app's status, logs and releases), in `.mcp.json` (enabled in `.claude/settings.json`) and `.kiro/settings/mcp.json`. In Claude Code their tools may be deferred: load them with ToolSearch.
 
 ## Build, Test & Dev Workflow
 
@@ -70,7 +70,7 @@ Deployed to the Heroku app `ghskills` at `ghskills.jamesward.dev`; pushes to `ma
 
 ## Maintenance routine
 
-`.factory/MAINTENANCE.md`, run by a scheduled routine.
+`.factory/MAINTENANCE.md`, run by a scheduled routine. heroku-ops also fires it for production incidents.
 
 ## Exceptions
 
