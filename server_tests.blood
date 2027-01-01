@@ -221,18 +221,17 @@ priv fn http_text(port: u16, request: str) -> str needs { std.sys.Net } fails { 
     std.text.from_utf8_lossy(out.view_of())
 }
 
-/// Keeps log lines in the file at `path`.
-priv layer FileLog(path: str): std.Log needs { std.sys.Fs, std.sys.Clock } {
-    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
-    fn emit(level: std.log.Level, target: str, _ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
-        let line = ghskills.log_line("now", level, target, msg, fields)
-        let before = (try std.sys.Fs.read_text(path)).ok() ?? ""
-        std.sys.Fs.write(path, std.bytes.of_str("${before}${line}\n")) catch { std.sys.IoError { .. } => return }
+/// The text of field `key` of a log record, or `""`.
+priv fn ghskills.field_of(r: std.log.Record, key: str) -> str {
+    for f in r.fields {
+        if f.key == key && f.value is .Str(v) { return v.clone() }
     }
-    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
-    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
-        let _ = std.log.SpanOpen.into_parts(move open)
-    }
+    ""
+}
+
+test "log: a line is one JSON object, its fields at the top level" {
+    let line = ghskills.log_line("2026-01-01T00:00:00Z", .Warn, "ghskills.http", "Request \"x\"", [.Str("request_id", "req-1"), .Uint("bytes", 3)])
+    assert line == "{\"timestamp\":\"2026-01-01T00:00:00Z\",\"level\":\"WARN\",\"target\":\"ghskills.http\",\"message\":\"Request \\\"x\\\"\",\"request_id\":\"req-1\",\"bytes\":3}"
 }
 
 test "server: a repository's skills at its path, over HTTP" {
@@ -243,7 +242,7 @@ test "server: a repository's skills at its path, over HTTP" {
         put(dir, "commit", "c1")?
         let config = ghskills.StoreConfig { dir: "${dir}/cache", budget: ghskills.Budget { fetches: 2 } }
         provide {
-            FileLog("${dir}/log"),
+            std.Log.Sim,
             FakeGitHub(dir),
             ghskills.Store.Cached(config),
             mcpx.Sessions.Memory,
@@ -322,10 +321,10 @@ test "server: a repository's skills at its path, over HTTP" {
             assert !pages[5].contains("<html")
             assert pages[6].contains("text/css")
             // What a request logs carries its id.
-            let fetched = for line in text(dir, "log").lines() {
-                if line.contains("Repository fetched") && line.contains("acme/third") { break line.clone() }
+            let fetched = for r in std.sim.Log.events() {
+                if r.msg == "Repository fetched" && ghskills.field_of(r, "target") == "acme/third" { break ghskills.field_of(r, "request_id") }
             } else { "" }
-            assert fetched.contains("\"request_id\":\"req-1\"")
+            assert fetched == "req-1"
         }
     }
 }
