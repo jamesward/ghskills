@@ -3,7 +3,7 @@ namespace ghskills
 
 /// Every repository is at the commit in `dir/commit`, and has one skill described by it. A ref
 /// starting with `v` is a tag. While `dir/down` exists, GitHub can't be reached; while
-/// `dir/gone` does, there's no such repository. Each clone adds a byte to `dir/clones`.
+/// `dir/gone` does, there's no such repository; while `dir/full` does, a clone can't be written. Each clone adds a byte to `dir/clones`.
 priv layer FakeGitHub(dir: str): ghskills.Git needs { std.sys.Fs } {
     fn resolve(t: ghskills.Target) -> ghskills.Resolved fails { ghskills.GitError } {
         if t.repo == "missing" || has(dir, "gone") { fail ghskills.GitError.NotFound { what: t.show() } }
@@ -11,6 +11,7 @@ priv layer FakeGitHub(dir: str): ghskills.Git needs { std.sys.Fs } {
         ghskills.Resolved { commit: text(dir, "commit"), kind: if t.ref.starts_with("v") { .Tag } else { .Branch } }
     }
     fn export(t: ghskills.Target, commit: str, out: str) fails { ghskills.GitError, std.sys.IoError } {
+        if has(dir, "full") { std.sys.Fs.write("${dir}/no such directory/x", std.bytes.of_str("x"))? }
         std.sys.Fs.write("${dir}/clones", std.bytes.of_str("${text(dir, "clones")}+"))?
         std.sys.Fs.make_dir_all("${out}/skills/hello")?
         std.sys.Fs.write("${out}/skills/hello/SKILL.md", std.bytes.of_str("---\nname: hello\ndescription: ${t.show()} at ${commit}\n---\n"))?
@@ -95,6 +96,26 @@ test "store: a restart serves from the disk, an outage serves what is there, and
             provide { ghskills.Store.Cached(slow) } { assert asked("/a/b") == "a/b at c1" }
             assert text(dir, "clones") == "+++"
         }
+    }
+}
+
+test "store: a disk that fails is logged as an error with its reason, GitHub out of reach as a warning" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Test, std.Log.Sim } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move tmp)?
+        let dir = tmp.path()
+        put(dir, "commit", "c1")?
+        provide { FakeGitHub(dir), ghskills.Store.Cached(ghskills.StoreConfig { dir: "${dir}/cache" }) } {
+            put(dir, "full", "")?
+            let _ = asked("/a/disk")
+            put(dir, "down", "")?
+            let _ = asked("/a/github")
+        }
+        let failed: Vec<std.log.Record> = []
+        for r in std.sim.Log.records() { if r.msg == "Can't read a repository" { failed.push(r.clone()) } }
+        assert failed.len() == 2
+        assert failed[0].level == .Error && failed[0].fields.any({ f => f.key == "error" })
+        assert failed[1].level == .Warn
     }
 }
 

@@ -328,7 +328,9 @@ priv fn ghskills.load(config: ghskills.StoreConfig, state: std.sync.Shared<std.s
         .Ok(o) => o,
         .Err(e) => {
             let gone = e is .Git { error: .NotFound { .. } | .NoSkills { .. } | .TooLarge { .. } }
-            std.Log.log(if gone { .Info } else { .Warn }, "ghskills.store", "Can't read a repository", [.Str("request_id", ghskills.or_dash(who.request_id)), .Str("target", t.show()), .Str("error", e.message()), .Bool("serving_stale", known.is_some() && !gone)])
+            // GitHub out of reach passes by itself. A disk that can't be written doesn't: an `ERROR`, which heroku-ops counts.
+            let level: std.log.Level = if gone { .Info } else if e is .Disk { .. } { .Error } else { .Warn }
+            std.Log.log(level, "ghskills.store", "Can't read a repository", [.Str("request_id", ghskills.or_dash(who.request_id)), .Str("target", t.show()), .Str("error", e.message()), .Bool("serving_stale", known.is_some() && !gone)])
             if gone {
                 ghskills.drop_snapshot(config, state, key)
                 fail e.clone()
